@@ -1,0 +1,142 @@
+import type { Book, LibraryData, Member } from '../types/library';
+import { createSampleData, DEFAULT_SETTINGS } from './seedData';
+
+const STORAGE_KEY = 'pustakaloka_data_v1';
+const THEME_KEY = 'pustakaloka_theme';
+
+export function loadLibraryData(): LibraryData {
+  try {
+    const raw = localStorage.getItem(STORAGE_KEY);
+    if (!raw) {
+      const sample = createSampleData();
+      saveLibraryData(sample);
+      return sample;
+    }
+    const parsed = JSON.parse(raw) as Partial<LibraryData>;
+    if (!parsed || !Array.isArray(parsed.books) || !Array.isArray(parsed.members) || !Array.isArray(parsed.loans)) {
+      const sample = createSampleData();
+      saveLibraryData(sample);
+      return sample;
+    }
+    return {
+      version: 1,
+      books: parsed.books,
+      members: parsed.members,
+      loans: parsed.loans,
+      settings: { ...DEFAULT_SETTINGS, ...(parsed.settings ?? {}) },
+      dismissedAlertKeys: Array.isArray(parsed.dismissedAlertKeys) ? parsed.dismissedAlertKeys : [],
+      updatedAt: parsed.updatedAt ?? new Date().toISOString(),
+    };
+  } catch {
+    return createSampleData();
+  }
+}
+
+export function saveLibraryData(data: LibraryData): void {
+  try {
+    const payload: LibraryData = {
+      ...data,
+      updatedAt: new Date().toISOString(),
+    };
+    localStorage.setItem(STORAGE_KEY, JSON.stringify(payload));
+  } catch (err) {
+    console.error('Gagal menyimpan data lokal:', err);
+  }
+}
+
+export function loadThemePreference(): 'light' | 'dark' {
+  try {
+    const saved = localStorage.getItem(THEME_KEY);
+    if (saved === 'dark' || saved === 'light') return saved;
+    if (window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches) {
+      return 'dark';
+    }
+  } catch {
+    // ignore
+  }
+  return 'light';
+}
+
+export function saveThemePreference(theme: 'light' | 'dark'): void {
+  try {
+    localStorage.setItem(THEME_KEY, theme);
+  } catch {
+    // ignore
+  }
+}
+
+export function generateId(prefix: string): string {
+  return `${prefix}-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`;
+}
+
+export function generateNextBookCode(books: Book[]): string {
+  let maxNum = 0;
+  for (const b of books) {
+    const match = b.code.match(/BK-(\d+)/i);
+    if (match) {
+      const n = parseInt(match[1], 10);
+      if (n > maxNum) maxNum = n;
+    }
+  }
+  return `BK-${String(maxNum + 1).padStart(4, '0')}`;
+}
+
+export function generateNextMemberCode(members: Member[]): string {
+  const year = new Date().getFullYear();
+  let maxNum = 0;
+  for (const m of members) {
+    const match = m.memberCode.match(/(\d+)$/);
+    if (match) {
+      const n = parseInt(match[1], 10);
+      if (n > maxNum) maxNum = n;
+    }
+  }
+  return `ANG-${year}-${String(maxNum + 1).padStart(3, '0')}`;
+}
+
+export function resizeImageToDataUrl(file: File, maxSize = 256): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => {
+      const img = new Image();
+      img.onload = () => {
+        const canvas = document.createElement('canvas');
+        let { width, height } = img;
+        if (width > maxSize || height > maxSize) {
+          if (width > height) {
+            height = Math.round((height * maxSize) / width);
+            width = maxSize;
+          } else {
+            width = Math.round((width * maxSize) / height);
+            height = maxSize;
+          }
+        }
+        canvas.width = width;
+        canvas.height = height;
+        const ctx = canvas.getContext('2d');
+        if (!ctx) {
+          reject(new Error('Canvas tidak tersedia'));
+          return;
+        }
+        ctx.drawImage(img, 0, 0, width, height);
+        resolve(canvas.toDataURL('image/png', 0.92));
+      };
+      img.onerror = () => reject(new Error('File gambar tidak valid'));
+      img.src = String(reader.result);
+    };
+    reader.onerror = () => reject(new Error('Gagal membaca file gambar'));
+    reader.readAsDataURL(file);
+  });
+}
+
+export function downloadTextFile(filename: string, content: string, mimeType: string): void {
+  const blob = new Blob([content], { type: mimeType });
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement('a');
+  link.href = url;
+  link.download = filename;
+  document.body.appendChild(link);
+  link.click();
+  document.body.removeChild(link);
+  URL.revokeObjectURL(url);
+}

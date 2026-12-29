@@ -1,0 +1,6 @@
+{
+  "name": "PustakaLoka",
+  "description": "Aplikasi manajemen perpustakaan offline berbasis PWA dengan pemindai barcode & QR code, kartu anggota siap cetak, notifikasi tenggat, dan laporan bulanan.",
+  "requestFramePermissions": ["camera"],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
