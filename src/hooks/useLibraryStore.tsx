@@ -1,5 +1,6 @@
 import React, { createContext, useCallback, useContext, useEffect, useMemo, useState } from 'react';
 import type { Book, DueAlert, LibraryData, LibrarySettings, LoanRecord, Member } from '../types/library';
+import type { ImportedBookDraft, ImportedMemberDraft } from '../utils/dataTransfer';
 import { addDaysISO, daysUntilDue, todayISO } from '../utils/dateUtils';
 import { createSampleData } from '../utils/seedData';
 import {
@@ -60,6 +61,8 @@ interface LibraryContextValue {
 
   // Settings & Data backup
   updateSettings: (patch: Partial<LibrarySettings>) => void;
+  importBooks: (items: ImportedBookDraft[]) => { added: number; updated: number };
+  importMembers: (items: ImportedMemberDraft[]) => { added: number; updated: number };
   importBackup: (jsonString: string) => ActionResult;
   resetToSampleData: () => void;
   clearAllData: () => void;
@@ -502,6 +505,140 @@ export function LibraryProvider({ children }: { children: React.ReactNode }) {
     [notify]
   );
 
+  const importBooks = useCallback(
+    (items: ImportedBookDraft[]): { added: number; updated: number } => {
+      let added = 0;
+      let updated = 0;
+
+      setData((prev) => {
+        const nextBooks = [...prev.books];
+        const codeIndex = new Map<string, number>();
+        nextBooks.forEach((b, idx) => codeIndex.set(normalizeCode(b.code), idx));
+
+        const activeCountByBook = new Map<string, number>();
+        for (const loan of prev.loans) {
+          if (loan.status === 'dipinjam') {
+            activeCountByBook.set(loan.bookId, (activeCountByBook.get(loan.bookId) ?? 0) + 1);
+          }
+        }
+
+        for (const item of items) {
+          const cleanCode = item.code.trim();
+          const key = cleanCode ? normalizeCode(cleanCode) : '';
+
+          if (key && codeIndex.has(key)) {
+            const idx = codeIndex.get(key)!;
+            const existing = nextBooks[idx];
+            const activeCount = activeCountByBook.get(existing.id) ?? 0;
+            const totalCopies = Math.max(item.totalCopies, activeCount, 1);
+            nextBooks[idx] = {
+              ...existing,
+              isbn: item.isbn || existing.isbn,
+              title: item.title,
+              author: item.author,
+              publisher: item.publisher,
+              year: item.year,
+              category: item.category,
+              rackLocation: item.rackLocation,
+              totalCopies,
+              availableCopies: Math.max(0, totalCopies - activeCount),
+              description: item.description ?? existing.description,
+            };
+            updated++;
+          } else {
+            const generatedCode = cleanCode || generateNextBookCode(nextBooks);
+            const newBook: Book = {
+              id: generateId('bk'),
+              code: generatedCode,
+              isbn: item.isbn || '-',
+              title: item.title,
+              author: item.author,
+              publisher: item.publisher,
+              year: item.year,
+              category: item.category,
+              rackLocation: item.rackLocation,
+              totalCopies: Math.max(1, item.totalCopies),
+              availableCopies: Math.max(1, item.totalCopies),
+              description: item.description,
+              createdAt: item.createdAt || todayISO(),
+            };
+            nextBooks.unshift(newBook);
+            codeIndex.clear();
+            nextBooks.forEach((b, idx) => codeIndex.set(normalizeCode(b.code), idx));
+            added++;
+          }
+        }
+
+        return { ...prev, books: nextBooks };
+      });
+
+      notify(`Impor buku selesai: ${added} ditambahkan, ${updated} diperbarui.`);
+      return { added, updated };
+    },
+    [notify]
+  );
+
+  const importMembers = useCallback(
+    (items: ImportedMemberDraft[]): { added: number; updated: number } => {
+      let added = 0;
+      let updated = 0;
+
+      setData((prev) => {
+        const nextMembers = [...prev.members];
+        const codeIndex = new Map<string, number>();
+        nextMembers.forEach((m, idx) => codeIndex.set(normalizeCode(m.memberCode), idx));
+
+        for (const item of items) {
+          const cleanCode = item.memberCode.trim();
+          const key = cleanCode ? normalizeCode(cleanCode) : '';
+
+          if (key && codeIndex.has(key)) {
+            const idx = codeIndex.get(key)!;
+            const existing = nextMembers[idx];
+            nextMembers[idx] = {
+              ...existing,
+              name: item.name,
+              group: item.group,
+              phone: item.phone,
+              email: item.email ?? existing.email,
+              address: item.address ?? existing.address,
+              validUntil: item.validUntil || existing.validUntil,
+              active: item.active,
+            };
+            updated++;
+          } else {
+            const generatedCode = cleanCode || generateNextMemberCode(nextMembers);
+            const joinedAt = item.joinedAt || todayISO();
+            const validUntil =
+              item.validUntil || addDaysISO(joinedAt, prev.settings.cardValidityYears * 365);
+            const newMember: Member = {
+              id: generateId('mb'),
+              memberCode: generatedCode,
+              name: item.name,
+              group: item.group,
+              phone: item.phone,
+              email: item.email,
+              address: item.address,
+              joinedAt,
+              validUntil,
+              active: item.active,
+            };
+            nextMembers.unshift(newMember);
+            codeIndex.clear();
+            nextMembers.forEach((m, idx) => codeIndex.set(normalizeCode(m.memberCode), idx));
+            added++;
+          }
+        }
+
+        return { ...prev, members: nextMembers };
+      });
+
+      notify(`Impor anggota selesai: ${added} ditambahkan, ${updated} diperbarui.`);
+      return { added, updated };
+    },
+    [notify]
+  );
+
   const importBackup = useCallback(
     (jsonString: string): ActionResult => {
       try {
@@ -571,6 +708,8 @@ export function LibraryProvider({ children }: { children: React.ReactNode }) {
     restoreDismissedAlerts,
     requestBrowserNotification,
     updateSettings,
+    importBooks,
+    importMembers,
     importBackup,
     resetToSampleData,
     clearAllData,

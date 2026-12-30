@@ -176,3 +176,62 @@ export async function downloadTextFile(filename: string, content: string, mimeTy
   URL.revokeObjectURL(url);
   return true;
 }
+
+export async function saveBinaryBase64File(
+  filename: string,
+  base64Data: string,
+  mimeType = 'application/pdf'
+): Promise<boolean> {
+  const cleanBase64 = base64Data.includes(',') ? base64Data.split(',')[1] : base64Data;
+
+  if (Capacitor.isNativePlatform()) {
+    try {
+      const saved = await Filesystem.writeFile({
+        path: filename,
+        data: cleanBase64,
+        directory: Directory.Cache,
+      });
+
+      await Share.share({
+        title: filename,
+        url: saved.uri,
+        dialogTitle: `Simpan atau bagikan ${filename}`,
+      });
+      return true;
+    } catch (err) {
+      // Fallback: write straight to app Documents directory if share sheet is dismissed/unavailable
+      try {
+        await Filesystem.writeFile({
+          path: filename,
+          data: cleanBase64,
+          directory: Directory.Documents,
+        });
+        return true;
+      } catch (fallbackErr) {
+        console.error('Gagal menyimpan PDF di Android:', err, fallbackErr);
+        return false;
+      }
+    }
+  }
+
+  try {
+    const byteChars = atob(cleanBase64);
+    const bytes = new Uint8Array(byteChars.length);
+    for (let i = 0; i < byteChars.length; i++) {
+      bytes[i] = byteChars.charCodeAt(i);
+    }
+    const blob = new Blob([bytes], { type: mimeType });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = filename;
+    document.body.appendChild(link);
+    link.click();
+    document.body.removeChild(link);
+    URL.revokeObjectURL(url);
+    return true;
+  } catch (err) {
+    console.error('Gagal mengunduh file:', err);
+    return false;
+  }
+}

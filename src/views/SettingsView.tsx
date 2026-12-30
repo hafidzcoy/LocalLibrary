@@ -19,6 +19,14 @@ import { MemberCard } from '../components/MemberCard';
 import { PWAInstallButton } from '../components/PWAInstallButton';
 import { useLibraryStore } from '../hooks/useLibraryStore';
 import type { LogoPreset } from '../types/library';
+import {
+  exportBooksCsv,
+  exportBooksJson,
+  exportMembersCsv,
+  exportMembersJson,
+  parseBooksImport,
+  parseMembersImport,
+} from '../utils/dataTransfer';
 import { downloadTextFile, resizeImageToDataUrl } from '../utils/storage';
 
 const LOGO_PRESETS: { id: LogoPreset; label: string; Icon: typeof BookOpen }[] = [
@@ -36,6 +44,8 @@ export function SettingsView() {
     toggleTheme,
     updateSettings,
     requestBrowserNotification,
+    importBooks,
+    importMembers,
     importBackup,
     resetToSampleData,
     clearAllData,
@@ -57,6 +67,8 @@ export function SettingsView() {
   const [confirmClear, setConfirmClear] = useState(false);
   const logoInputRef = useRef<HTMLInputElement | null>(null);
   const backupInputRef = useRef<HTMLInputElement | null>(null);
+  const booksImportRef = useRef<HTMLInputElement | null>(null);
+  const membersImportRef = useRef<HTMLInputElement | null>(null);
 
   const handleSaveIdentity = (e: React.FormEvent) => {
     e.preventDefault();
@@ -117,6 +129,54 @@ export function SettingsView() {
     } finally {
       e.target.value = '';
     }
+  };
+
+  const handleImportBooksFile = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    try {
+      const text = await file.text();
+      const parsed = parseBooksImport(text, file.name);
+      if (!parsed.ok) {
+        notify(parsed.message, 'error');
+        return;
+      }
+      importBooks(parsed.items);
+    } catch {
+      notify('Gagal membaca file database buku.', 'error');
+    } finally {
+      e.target.value = '';
+    }
+  };
+
+  const handleImportMembersFile = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    try {
+      const text = await file.text();
+      const parsed = parseMembersImport(text, file.name, data.settings.cardValidityYears);
+      if (!parsed.ok) {
+        notify(parsed.message, 'error');
+        return;
+      }
+      importMembers(parsed.items);
+    } catch {
+      notify('Gagal membaca file database anggota.', 'error');
+    } finally {
+      e.target.value = '';
+    }
+  };
+
+  const handleExportBooks = async (format: 'json' | 'csv') => {
+    const ok = format === 'json' ? await exportBooksJson(data.books) : await exportBooksCsv(data.books);
+    if (ok) notify(`Database buku (${format.toUpperCase()}) berhasil diekspor.`);
+    else notify('Gagal mengekspor database buku.', 'error');
+  };
+
+  const handleExportMembers = async (format: 'json' | 'csv') => {
+    const ok = format === 'json' ? await exportMembersJson(data.members) : await exportMembersCsv(data.members);
+    if (ok) notify(`Database anggota (${format.toUpperCase()}) berhasil diekspor.`);
+    else notify('Gagal mengekspor database anggota.', 'error');
   };
 
   const previewMember = data.members[0] ?? {
@@ -416,33 +476,129 @@ export function SettingsView() {
             <PWAInstallButton className="w-full" />
           </section>
 
-          {/* Local Backup & Reset */}
-          <section className="rounded-2xl bg-white dark:bg-[#151D1B] border border-[#DFE5E2] dark:border-[#263330] p-5 space-y-3">
-            <h3 className="text-sm font-semibold text-[#1A2623] dark:text-[#E7EFEC]">
-              Cadangan Data Lokal
-            </h3>
-            <p className="text-xs text-[#52645F] dark:text-[#96AAA4] leading-relaxed">
-              Simpan cadangan rutin ke perangkat Anda untuk memindahkan data atau mencegah kehilangan saat data peramban dibersihkan.
-            </p>
+          {/* Local Database Export & Import (Handover) */}
+          <section className="rounded-2xl bg-white dark:bg-[#151D1B] border border-[#DFE5E2] dark:border-[#263330] p-5 space-y-4">
+            <div>
+              <h3 className="text-sm font-semibold text-[#1A2623] dark:text-[#E7EFEC]">
+                Ekspor & Impor Database
+              </h3>
+              <p className="text-xs text-[#52645F] dark:text-[#96AAA4] mt-1 leading-relaxed">
+                Memudahkan serah terima data ke admin berikutnya. Impor buku atau anggota akan menggabungkan data berdasarkan kode unik tanpa menghapus riwayat pinjaman aktif.
+              </p>
+            </div>
 
-            <div className="grid grid-cols-2 gap-2 pt-1">
-              <button
-                type="button"
-                onClick={handleExportBackup}
-                className="min-h-[42px] rounded-xl border border-[#DFE5E2] dark:border-[#263330] text-xs font-semibold text-[#1A2623] dark:text-[#E7EFEC] hover:bg-[#EDF1EF] dark:hover:bg-[#1D2725] inline-flex items-center justify-center gap-1.5"
-              >
-                <Download className="h-3.5 w-3.5" />
-                Ekspor JSON
-              </button>
-              <button
-                type="button"
-                onClick={() => backupInputRef.current?.click()}
-                className="min-h-[42px] rounded-xl border border-[#DFE5E2] dark:border-[#263330] text-xs font-semibold text-[#1A2623] dark:text-[#E7EFEC] hover:bg-[#EDF1EF] dark:hover:bg-[#1D2725] inline-flex items-center justify-center gap-1.5"
-              >
-                <Upload className="h-3.5 w-3.5" />
-                Impor JSON
-              </button>
-              <input ref={backupInputRef} type="file" accept=".json,application/json" onChange={handleImportBackup} className="hidden" />
+            {/* Database Buku */}
+            <div className="pt-3 border-t border-[#EDF1EF] dark:border-[#263330] space-y-2">
+              <div className="flex items-center justify-between gap-2">
+                <p className="text-xs font-semibold text-[#1A2623] dark:text-[#E7EFEC]">Database Buku</p>
+                <span className="text-[11px] text-[#879893] tabular-nums">{data.books.length} judul</span>
+              </div>
+              <div className="grid grid-cols-3 gap-1.5">
+                <button
+                  type="button"
+                  onClick={() => handleExportBooks('json')}
+                  className="min-h-[38px] rounded-xl border border-[#DFE5E2] dark:border-[#263330] text-[11px] font-semibold text-[#1A2623] dark:text-[#E7EFEC] hover:bg-[#EDF1EF] dark:hover:bg-[#1D2725] inline-flex items-center justify-center gap-1"
+                >
+                  <Download className="h-3.5 w-3.5" />
+                  JSON
+                </button>
+                <button
+                  type="button"
+                  onClick={() => handleExportBooks('csv')}
+                  className="min-h-[38px] rounded-xl border border-[#DFE5E2] dark:border-[#263330] text-[11px] font-semibold text-[#1A2623] dark:text-[#E7EFEC] hover:bg-[#EDF1EF] dark:hover:bg-[#1D2725] inline-flex items-center justify-center gap-1"
+                >
+                  <Download className="h-3.5 w-3.5" />
+                  CSV
+                </button>
+                <button
+                  type="button"
+                  onClick={() => booksImportRef.current?.click()}
+                  className="min-h-[38px] rounded-xl bg-[#E3EEEC] dark:bg-[#1D322E] text-[11px] font-semibold text-[#1F4F48] dark:text-[#84CBC0] hover:bg-[#D2E4E1] dark:hover:bg-[#26423D] inline-flex items-center justify-center gap-1"
+                >
+                  <Upload className="h-3.5 w-3.5" />
+                  Impor
+                </button>
+              </div>
+              <input
+                ref={booksImportRef}
+                type="file"
+                accept=".json,.csv,application/json,text/csv,text/plain"
+                onChange={handleImportBooksFile}
+                className="hidden"
+              />
+            </div>
+
+            {/* Database Anggota */}
+            <div className="pt-3 border-t border-[#EDF1EF] dark:border-[#263330] space-y-2">
+              <div className="flex items-center justify-between gap-2">
+                <p className="text-xs font-semibold text-[#1A2623] dark:text-[#E7EFEC]">Database Anggota</p>
+                <span className="text-[11px] text-[#879893] tabular-nums">{data.members.length} anggota</span>
+              </div>
+              <div className="grid grid-cols-3 gap-1.5">
+                <button
+                  type="button"
+                  onClick={() => handleExportMembers('json')}
+                  className="min-h-[38px] rounded-xl border border-[#DFE5E2] dark:border-[#263330] text-[11px] font-semibold text-[#1A2623] dark:text-[#E7EFEC] hover:bg-[#EDF1EF] dark:hover:bg-[#1D2725] inline-flex items-center justify-center gap-1"
+                >
+                  <Download className="h-3.5 w-3.5" />
+                  JSON
+                </button>
+                <button
+                  type="button"
+                  onClick={() => handleExportMembers('csv')}
+                  className="min-h-[38px] rounded-xl border border-[#DFE5E2] dark:border-[#263330] text-[11px] font-semibold text-[#1A2623] dark:text-[#E7EFEC] hover:bg-[#EDF1EF] dark:hover:bg-[#1D2725] inline-flex items-center justify-center gap-1"
+                >
+                  <Download className="h-3.5 w-3.5" />
+                  CSV
+                </button>
+                <button
+                  type="button"
+                  onClick={() => membersImportRef.current?.click()}
+                  className="min-h-[38px] rounded-xl bg-[#E3EEEC] dark:bg-[#1D322E] text-[11px] font-semibold text-[#1F4F48] dark:text-[#84CBC0] hover:bg-[#D2E4E1] dark:hover:bg-[#26423D] inline-flex items-center justify-center gap-1"
+                >
+                  <Upload className="h-3.5 w-3.5" />
+                  Impor
+                </button>
+              </div>
+              <input
+                ref={membersImportRef}
+                type="file"
+                accept=".json,.csv,application/json,text/csv,text/plain"
+                onChange={handleImportMembersFile}
+                className="hidden"
+              />
+            </div>
+
+            {/* Paket Serah Terima Lengkap */}
+            <div className="pt-3 border-t border-[#EDF1EF] dark:border-[#263330] space-y-2">
+              <p className="text-xs font-semibold text-[#1A2623] dark:text-[#E7EFEC]">
+                Paket Lengkap (Buku, Anggota, Pinjaman & Logo)
+              </p>
+              <div className="grid grid-cols-2 gap-2">
+                <button
+                  type="button"
+                  onClick={handleExportBackup}
+                  className="min-h-[42px] rounded-xl bg-[#2E6B62] text-white dark:bg-[#5EB0A2] dark:text-[#0E1413] text-xs font-semibold hover:bg-[#24554E] dark:hover:bg-[#74C1B4] inline-flex items-center justify-center gap-1.5"
+                >
+                  <Download className="h-3.5 w-3.5" />
+                  Ekspor Lengkap
+                </button>
+                <button
+                  type="button"
+                  onClick={() => backupInputRef.current?.click()}
+                  className="min-h-[42px] rounded-xl border border-[#DFE5E2] dark:border-[#263330] text-xs font-semibold text-[#1A2623] dark:text-[#E7EFEC] hover:bg-[#EDF1EF] dark:hover:bg-[#1D2725] inline-flex items-center justify-center gap-1.5"
+                >
+                  <Upload className="h-3.5 w-3.5" />
+                  Pulihkan Lengkap
+                </button>
+                <input
+                  ref={backupInputRef}
+                  type="file"
+                  accept=".json,application/json,text/plain"
+                  onChange={handleImportBackup}
+                  className="hidden"
+                />
+              </div>
             </div>
 
             <div className="pt-3 border-t border-[#EDF1EF] dark:border-[#263330] flex flex-col gap-2">

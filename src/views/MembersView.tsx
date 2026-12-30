@@ -1,9 +1,10 @@
 import React, { useMemo, useState } from 'react';
-import { CreditCard, Pencil, Plus, Printer, Search, Trash2, Users, X } from 'lucide-react';
+import { CreditCard, FileDown, Pencil, Plus, Printer, Search, Trash2, Users, X } from 'lucide-react';
 import { MemberCard } from '../components/MemberCard';
 import { useLibraryStore } from '../hooks/useLibraryStore';
 import type { Member } from '../types/library';
 import { addDaysISO, formatDateID, todayISO } from '../utils/dateUtils';
+import { exportMemberCardsPdf, exportMembersListPdf } from '../utils/pdfExport';
 import { generateNextMemberCode } from '../utils/storage';
 
 interface MemberFormState {
@@ -36,6 +37,7 @@ export function MembersView() {
 
   const [printTargets, setPrintTargets] = useState<Member[]>([]);
   const [confirmDelete, setConfirmDelete] = useState<Member | null>(null);
+  const [exportingPdf, setExportingPdf] = useState<'list' | 'cards' | null>(null);
 
   const activeLoanCountByMember = useMemo(() => {
     const map = new Map<string, number>();
@@ -113,6 +115,44 @@ export function MembersView() {
     setFormOpen(false);
   };
 
+  const handleSaveListPdf = async () => {
+    if (filteredMembers.length === 0 || exportingPdf) return;
+    setExportingPdf('list');
+    try {
+      const ok = await exportMembersListPdf(filteredMembers, activeLoanCountByMember, data.settings);
+      if (ok) {
+        notify('PDF daftar anggota siap disimpan atau dibagikan.');
+      } else {
+        notify('Gagal membuat file PDF daftar anggota.', 'error');
+      }
+    } catch {
+      notify('Gagal membuat file PDF daftar anggota.', 'error');
+    } finally {
+      setExportingPdf(null);
+    }
+  };
+
+  const handleSaveCardsPdf = async (targets: Member[]) => {
+    if (targets.length === 0 || exportingPdf) return;
+    setExportingPdf('cards');
+    try {
+      const ok = await exportMemberCardsPdf(targets, data.settings);
+      if (ok) {
+        notify(
+          targets.length === 1
+            ? `PDF kartu ${targets[0].name} siap disimpan.`
+            : `PDF ${targets.length} kartu anggota siap disimpan.`
+        );
+      } else {
+        notify('Gagal membuat file PDF kartu anggota.', 'error');
+      }
+    } catch {
+      notify('Gagal membuat file PDF kartu anggota.', 'error');
+    } finally {
+      setExportingPdf(null);
+    }
+  };
+
   return (
     <div className="space-y-5 pb-8">
       {/* Toolbar */}
@@ -131,12 +171,21 @@ export function MembersView() {
         <div className="flex flex-wrap items-center gap-2">
           <button
             type="button"
+            disabled={filteredMembers.length === 0 || exportingPdf !== null}
+            onClick={handleSaveListPdf}
+            className="min-h-[44px] rounded-xl border border-[#DFE5E2] dark:border-[#263330] bg-white dark:bg-[#151D1B] text-[#1A2623] dark:text-[#E7EFEC] px-4 text-sm font-medium hover:bg-[#EDF1EF] dark:hover:bg-[#1D2725] inline-flex items-center gap-2 disabled:opacity-40 whitespace-nowrap transition-colors"
+          >
+            <FileDown className="h-4 w-4 text-[#2E6B62] dark:text-[#5EB0A2]" />
+            {exportingPdf === 'list' ? 'Membuat PDF...' : 'Simpan PDF Daftar'}
+          </button>
+          <button
+            type="button"
             disabled={filteredMembers.length === 0}
             onClick={() => setPrintTargets(filteredMembers)}
             className="min-h-[44px] rounded-xl border border-[#DFE5E2] dark:border-[#263330] bg-white dark:bg-[#151D1B] text-[#1A2623] dark:text-[#E7EFEC] px-4 text-sm font-medium hover:bg-[#EDF1EF] dark:hover:bg-[#1D2725] inline-flex items-center gap-2 disabled:opacity-40 whitespace-nowrap transition-colors"
           >
             <Printer className="h-4 w-4" />
-            Cetak Semua Kartu ({filteredMembers.length})
+            Kartu ({filteredMembers.length})
           </button>
           <button
             type="button"
@@ -381,9 +430,9 @@ export function MembersView() {
       {printTargets.length > 0 && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 backdrop-blur-xs p-4">
           <div className="w-full max-w-4xl max-h-[92vh] rounded-2xl bg-white dark:bg-[#151D1B] border border-[#DFE5E2] dark:border-[#263330] flex flex-col overflow-hidden">
-            <div className="px-5 py-4 border-b border-[#DFE5E2] dark:border-[#263330] flex items-center justify-between gap-3 no-print">
-              <div>
-                <h2 className="text-base font-semibold text-[#1A2623] dark:text-[#E7EFEC]">
+            <div className="px-5 py-4 border-b border-[#DFE5E2] dark:border-[#263330] flex flex-col sm:flex-row sm:items-center justify-between gap-3 no-print">
+              <div className="min-w-0">
+                <h2 className="text-base font-semibold text-[#1A2623] dark:text-[#E7EFEC] truncate">
                   {printTargets.length === 1
                     ? `Kartu Anggota — ${printTargets[0].name}`
                     : `Cetak Massal Kartu Anggota (${printTargets.length})`}
@@ -395,11 +444,20 @@ export function MembersView() {
               <div className="flex items-center gap-2 shrink-0">
                 <button
                   type="button"
+                  disabled={exportingPdf !== null}
+                  onClick={() => handleSaveCardsPdf(printTargets)}
+                  className="min-h-[40px] rounded-xl bg-[#2E6B62] text-white dark:bg-[#5EB0A2] dark:text-[#0E1413] px-4 text-xs font-semibold hover:bg-[#24554E] dark:hover:bg-[#74C1B4] inline-flex items-center gap-2 disabled:opacity-50 whitespace-nowrap"
+                >
+                  <FileDown className="h-4 w-4" />
+                  {exportingPdf === 'cards' ? 'Membuat PDF...' : 'Simpan PDF'}
+                </button>
+                <button
+                  type="button"
                   onClick={() => window.print()}
-                  className="min-h-[40px] rounded-xl bg-[#2E6B62] text-white dark:bg-[#5EB0A2] dark:text-[#0E1413] px-4 text-xs font-semibold hover:bg-[#24554E] dark:hover:bg-[#74C1B4] inline-flex items-center gap-2 whitespace-nowrap"
+                  className="min-h-[40px] rounded-xl border border-[#DFE5E2] dark:border-[#263330] text-[#1A2623] dark:text-[#E7EFEC] px-3.5 text-xs font-medium hover:bg-[#EDF1EF] dark:hover:bg-[#1D2725] inline-flex items-center gap-1.5 whitespace-nowrap"
                 >
                   <Printer className="h-4 w-4" />
-                  Cetak / Simpan PDF
+                  Cetak
                 </button>
                 <button
                   type="button"
