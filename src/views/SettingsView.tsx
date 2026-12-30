@@ -51,6 +51,10 @@ export function SettingsView() {
     toggleTheme,
     updateSettings,
     requestBrowserNotification,
+    disableNotifications,
+    sendTestNotification,
+    notificationStatus,
+    notificationPlatform,
     importBooks,
     importMembers,
     importBackup,
@@ -517,21 +521,66 @@ export function SettingsView() {
               />
             </div>
 
-            <div className="flex items-center justify-between gap-3 pt-3 border-t border-[#EDF1EF] dark:border-[#263330]">
-              <div>
-                <p className="text-sm text-[#1A2623] dark:text-[#E7EFEC]">Notifikasi Tenggat</p>
-                <p className="text-xs text-[#52645F] dark:text-[#96AAA4]">
-                  {data.settings.notificationsEnabled ? 'Diizinkan peramban' : 'Belum aktif'}
-                </p>
+            <div className="pt-3 border-t border-[#EDF1EF] dark:border-[#263330] space-y-2">
+              <div className="flex items-center justify-between gap-3">
+                <div className="min-w-0">
+                  <p className="text-sm text-[#1A2623] dark:text-[#E7EFEC]">Notifikasi Tenggat</p>
+                  <p className="text-xs text-[#52645F] dark:text-[#96AAA4]">
+                    {data.settings.notificationsEnabled && notificationStatus === 'granted'
+                      ? notificationPlatform === 'native'
+                        ? 'Aktif di Android (jadwal H-1 otomatis)'
+                        : 'Aktif di peramban'
+                      : notificationStatus === 'denied'
+                        ? 'Diblokir di pengaturan perangkat'
+                        : notificationStatus === 'iframe-blocked'
+                          ? 'Dibatasi di dalam pratinjau'
+                          : notificationStatus === 'unsupported'
+                            ? 'Tidak didukung perangkat ini'
+                            : 'Belum aktif'}
+                  </p>
+                </div>
+
+                {data.settings.notificationsEnabled && notificationStatus === 'granted' ? (
+                  <div className="flex items-center gap-1.5 shrink-0">
+                    <button
+                      type="button"
+                      onClick={sendTestNotification}
+                      className="min-h-[36px] rounded-xl border border-[#DFE5E2] dark:border-[#263330] px-3 text-xs font-semibold text-[#1A2623] dark:text-[#E7EFEC] hover:bg-[#EDF1EF] dark:hover:bg-[#1D2725]"
+                    >
+                      Tes
+                    </button>
+                    <button
+                      type="button"
+                      onClick={disableNotifications}
+                      className="min-h-[36px] rounded-xl px-2.5 text-xs font-medium text-[#52645F] dark:text-[#96AAA4] hover:text-[#A6423D] dark:hover:text-[#DF7872]"
+                    >
+                      Matikan
+                    </button>
+                  </div>
+                ) : (
+                  <button
+                    type="button"
+                    onClick={requestBrowserNotification}
+                    className="min-h-[38px] rounded-xl border border-[#DFE5E2] dark:border-[#263330] px-3 text-xs font-medium text-[#1A2623] dark:text-[#E7EFEC] hover:bg-[#EDF1EF] dark:hover:bg-[#1D2725] inline-flex items-center gap-1.5 shrink-0"
+                  >
+                    <Bell className="h-3.5 w-3.5" />
+                    Izinkan
+                  </button>
+                )}
               </div>
-              <button
-                type="button"
-                onClick={requestBrowserNotification}
-                className="min-h-[38px] rounded-xl border border-[#DFE5E2] dark:border-[#263330] px-3 text-xs font-medium text-[#1A2623] dark:text-[#E7EFEC] inline-flex items-center gap-1.5"
-              >
-                <Bell className="h-3.5 w-3.5" />
-                {data.settings.notificationsEnabled ? 'Aktif' : 'Izinkan'}
-              </button>
+
+              {notificationStatus === 'denied' && (
+                <p className="text-[11px] text-[#9A6017] dark:text-[#E0A44B] leading-snug">
+                  {notificationPlatform === 'native'
+                    ? 'Buka Pengaturan HP → Aplikasi → PustakaLoka → Notifikasi untuk mengizinkan kembali.'
+                    : 'Klik ikon gembok di bilah alamat peramban lalu ubah izin Notifikasi menjadi Izinkan.'}
+                </p>
+              )}
+              {notificationStatus === 'iframe-blocked' && (
+                <p className="text-[11px] text-[#9A6017] dark:text-[#E0A44B] leading-snug">
+                  Buka aplikasi di tab browser baru atau bangun ulang APK Android untuk mengaktifkan notifikasi.
+                </p>
+              )}
             </div>
 
             <PWAInstallButton className="w-full" />

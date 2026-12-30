@@ -22,6 +22,10 @@ export function NotificationDrawer({ open, onClose }: NotificationDrawerProps) {
     dismissAlert,
     restoreDismissedAlerts,
     requestBrowserNotification,
+    disableNotifications,
+    sendTestNotification,
+    notificationStatus,
+    notificationPlatform,
   } = useLibraryStore();
 
   const [filter, setFilter] = useState<DrawerFilter>('semua');
@@ -79,24 +83,65 @@ export function NotificationDrawer({ open, onClose }: NotificationDrawerProps) {
           </button>
         </div>
 
-        {/* Browser notification permission bar */}
-        <div className="px-5 py-3 bg-[#F5F7F6] dark:bg-[#1A2321] border-b border-[#DFE5E2] dark:border-[#263330] flex items-center justify-between gap-3">
-          <div className="flex items-center gap-2.5 min-w-0">
-            <Bell className="h-4 w-4 text-[#2E6B62] dark:text-[#5EB0A2] shrink-0" />
-            <span className="text-xs text-[#52645F] dark:text-[#B4C4BF] truncate">
-              {data.settings.notificationsEnabled
-                ? 'Notifikasi perangkat aktif'
-                : 'Aktifkan notifikasi perangkat'}
-            </span>
+        {/* Native / Browser notification permission bar */}
+        <div className="px-5 py-3 bg-[#F5F7F6] dark:bg-[#1A2321] border-b border-[#DFE5E2] dark:border-[#263330] space-y-2">
+          <div className="flex items-center justify-between gap-2.5">
+            <div className="flex items-center gap-2.5 min-w-0">
+              <Bell className="h-4 w-4 text-[#2E6B62] dark:text-[#5EB0A2] shrink-0" />
+              <span className="text-xs text-[#52645F] dark:text-[#B4C4BF] truncate">
+                {data.settings.notificationsEnabled && notificationStatus === 'granted'
+                  ? notificationPlatform === 'native'
+                    ? 'Notifikasi Android aktif (jadwal H-1)'
+                    : 'Notifikasi peramban aktif'
+                  : notificationStatus === 'denied'
+                    ? 'Notifikasi diblokir di pengaturan'
+                    : notificationStatus === 'iframe-blocked'
+                      ? 'Dibatasi di pratinjau (buka tab/APK)'
+                      : notificationStatus === 'unsupported'
+                        ? 'Notifikasi sistem tidak didukung'
+                        : 'Aktifkan notifikasi perangkat'}
+              </span>
+            </div>
+
+            {data.settings.notificationsEnabled && notificationStatus === 'granted' ? (
+              <div className="flex items-center gap-1.5 shrink-0">
+                <button
+                  type="button"
+                  onClick={sendTestNotification}
+                  className="min-h-[32px] rounded-lg border border-[#DFE5E2] dark:border-[#2F3F3B] bg-white dark:bg-[#151D1B] text-[#1A2623] dark:text-[#E7EFEC] px-2.5 text-[11px] font-semibold hover:bg-[#EDF1EF] dark:hover:bg-[#263330] whitespace-nowrap transition-colors"
+                >
+                  Tes
+                </button>
+                <button
+                  type="button"
+                  onClick={disableNotifications}
+                  className="min-h-[32px] rounded-lg text-[#52645F] dark:text-[#96AAA4] px-2 text-[11px] font-medium hover:text-[#A6423D] dark:hover:text-[#DF7872] whitespace-nowrap transition-colors"
+                >
+                  Matikan
+                </button>
+              </div>
+            ) : (
+              <button
+                type="button"
+                onClick={requestBrowserNotification}
+                className="min-h-[34px] rounded-lg bg-[#2E6B62] text-white dark:bg-[#5EB0A2] dark:text-[#0E1413] px-3 text-xs font-medium hover:bg-[#24554E] dark:hover:bg-[#74C1B4] whitespace-nowrap shrink-0 transition-colors"
+              >
+                Aktifkan
+              </button>
+            )}
           </div>
-          {!data.settings.notificationsEnabled && (
-            <button
-              type="button"
-              onClick={requestBrowserNotification}
-              className="min-h-[34px] rounded-lg bg-[#2E6B62] text-white dark:bg-[#5EB0A2] dark:text-[#0E1413] px-3 text-xs font-medium hover:bg-[#24554E] dark:hover:bg-[#74C1B4] whitespace-nowrap shrink-0 transition-colors"
-            >
-              Aktifkan
-            </button>
+
+          {notificationStatus === 'denied' && (
+            <p className="text-[11px] text-[#9A6017] dark:text-[#E0A44B] leading-snug">
+              {notificationPlatform === 'native'
+                ? 'Izinkan lewat Pengaturan HP → Aplikasi → PustakaLoka → Notifikasi.'
+                : 'Klik ikon gembok di bilah alamat peramban lalu ubah Notifikasi menjadi Izinkan.'}
+            </p>
+          )}
+          {notificationStatus === 'iframe-blocked' && (
+            <p className="text-[11px] text-[#9A6017] dark:text-[#E0A44B] leading-snug">
+              Buka aplikasi di tab browser baru atau pasang APK Android agar notifikasi dapat diaktifkan.
+            </p>
           )}
         </div>
 

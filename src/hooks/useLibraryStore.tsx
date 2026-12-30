@@ -28,6 +28,15 @@ import {
   renderWhatsAppMessage,
   resolveWhatsAppKind,
 } from '../utils/whatsapp';
+import {
+  type AppNotificationStatus,
+  clearNativeDueReminders,
+  getAppNotificationStatus,
+  requestAppNotificationPermission,
+  sendTestAppNotification,
+  showAppNotification,
+  syncNativeDueReminders,
+} from '../utils/notifications';
 
 interface ActionResult {
   ok: boolean;
@@ -83,9 +92,13 @@ interface LibraryContextValue {
   markWaSent: (loanId: string, kind: WhatsAppReminderKind) => void;
 
   // Notification actions
+  notificationStatus: AppNotificationStatus;
+  notificationPlatform: 'native' | 'web';
   dismissAlert: (alertKey: string) => void;
   restoreDismissedAlerts: () => void;
   requestBrowserNotification: () => Promise<boolean>;
+  disableNotifications: () => Promise<void>;
+  sendTestNotification: () => Promise<void>;
 
   // Settings & Data backup
   updateSettings: (patch: Partial<LibrarySettings>) => void;
@@ -108,6 +121,8 @@ export function LibraryProvider({ children }: { children: React.ReactNode }) {
   const [toast, setToast] = useState<ToastState | null>(null);
   const [pendingReturnLoanId, setPendingReturnLoanId] = useState<string | null>(null);
   const [waPreview, setWaPreview] = useState<{ loanId: string; kind: WhatsAppReminderKind } | null>(null);
+  const [notificationStatus, setNotificationStatus] = useState<AppNotificationStatus>('prompt');
+  const [notificationPlatform, setNotificationPlatform] = useState<'native' | 'web'>('web');
   const returnCallbackRef = useRef<((res: ActionResult, lateDays: number) => void) | null>(null);
 
   useEffect(() => {
@@ -195,33 +210,57 @@ export function LibraryProvider({ children }: { children: React.ReactNode }) {
     return alerts.filter((a) => !dismissed.has(a.key));
   }, [alerts, data.dismissedAlertKeys]);
 
-  // Trigger optional browser Notification once per session when overdue/due-today exists
+  // Check real OS/browser notification permission on mount & reconcile local setting
   useEffect(() => {
-    if (!data.settings.notificationsEnabled) return;
-    if (typeof window === 'undefined' || !('Notification' in window)) return;
-    if (Notification.permission !== 'granted') return;
+    let active = true;
+    void getAppNotificationStatus().then(({ status, platform }) => {
+      if (!active) return;
+      setNotificationStatus(status);
+      setNotificationPlatform(platform);
+      if (status !== 'granted') {
+        setData((prev) =>
+          prev.settings.notificationsEnabled
+            ? { ...prev, settings: { ...prev.settings, notificationsEnabled: false } }
+            : prev
+        );
+      }
+    });
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  // Trigger optional device/browser notification once per session when overdue/due-today/H-1 exists
+  useEffect(() => {
+    if (!data.settings.notificationsEnabled || notificationStatus !== 'granted') return;
 
     const overdueCount = alerts.filter((a) => a.severity === 'overdue').length;
     const dueTodayCount = alerts.filter((a) => a.severity === 'due_today').length;
-    if (overdueCount === 0 && dueTodayCount === 0) return;
+    const dueSoonCount = alerts.filter((a) => a.severity === 'due_soon').length;
+    if (overdueCount === 0 && dueTodayCount === 0 && dueSoonCount === 0) return;
 
-    const sessionKey = `pustakaloka_notif_shown_${todayISO()}_${overdueCount}_${dueTodayCount}`;
+    const sessionKey = `pustakaloka_notif_shown_${todayISO()}_${overdueCount}_${dueTodayCount}_${dueSoonCount}`;
     if (sessionStorage.getItem(sessionKey)) return;
 
     const parts: string[] = [];
-    if (overdueCount > 0) parts.push(`${overdueCount} buku terlambat`);
+    if (overdueCount > 0) parts.push(`${overdueCount} terlambat`);
     if (dueTodayCount > 0) parts.push(`${dueTodayCount} jatuh tempo hari ini`);
+    if (dueSoonCount > 0) parts.push(`${dueSoonCount} segera jatuh tempo`);
 
-    try {
-      new Notification(data.settings.libraryName, {
-        body: `Pengingat pengembalian: ${parts.join(' dan ')}.`,
-        icon: '/pwa-192x192.png',
-      });
-      sessionStorage.setItem(sessionKey, '1');
-    } catch {
-      // ignore on unsupported environments
-    }
-  }, [alerts, data.settings.notificationsEnabled, data.settings.libraryName]);
+    void showAppNotification({
+      title: data.settings.libraryName,
+      body: `Pengingat pengembalian: ${parts.join(', ')}.`,
+      tag: 'pustakaloka-daily-summary',
+    }).then((shown) => {
+      if (shown) sessionStorage.setItem(sessionKey, '1');
+    });
+  }, [alerts, data.settings.notificationsEnabled, data.settings.libraryName, notificationStatus]);
+
+  // Keep native Android scheduled H-1 & due-today notifications in sync with loan data
+  useEffect(() => {
+    if (notificationPlatform !== 'native') return;
+    void syncNativeDueReminders(data.loans, data.books, data.members, data.settings);
+  }, [notificationPlatform, data.loans, data.books, data.members, data.settings.notificationsEnabled, data.settings.dueSoonDays]);
 
   const findBookByCode = useCallback(
     (code: string) => {
@@ -648,23 +687,51 @@ export function LibraryProvider({ children }: { children: React.ReactNode }) {
   }, []);
 
   const requestBrowserNotification = useCallback(async () => {
-    if (typeof window === 'undefined' || !('Notification' in window)) {
-      notify('Peramban ini tidak mendukung notifikasi sistem.', 'warning');
-      return false;
-    }
-    const perm = await Notification.requestPermission();
-    const granted = perm === 'granted';
+    const res = await requestAppNotificationPermission();
+    setNotificationStatus(res.status);
+    setNotificationPlatform(res.platform);
     setData((prev) => ({
       ...prev,
-      settings: { ...prev.settings, notificationsEnabled: granted },
+      settings: { ...prev.settings, notificationsEnabled: res.granted },
     }));
-    if (granted) {
-      notify('Notifikasi pengingat diaktifkan.');
+
+    if (res.granted) {
+      notify(res.message, 'success');
+      if (res.platform === 'native') {
+        void syncNativeDueReminders(data.loans, data.books, data.members, {
+          ...data.settings,
+          notificationsEnabled: true,
+        });
+      }
+      void sendTestAppNotification(data.settings.libraryName);
     } else {
-      notify('Izin notifikasi ditolak di peramban.', 'warning');
+      notify(res.message, 'warning');
     }
-    return granted;
+    return res.granted;
+  }, [data.loans, data.books, data.members, data.settings, notify]);
+
+  const disableNotifications = useCallback(async () => {
+    setData((prev) => ({
+      ...prev,
+      settings: { ...prev.settings, notificationsEnabled: false },
+    }));
+    await clearNativeDueReminders();
+    notify('Notifikasi pengingat dinonaktifkan.');
   }, [notify]);
+
+  const sendTestNotification = useCallback(async () => {
+    const shown = await showAppNotification({
+      id: 1002,
+      title: data.settings.libraryName || 'PustakaLoka',
+      body: 'Tes notifikasi berhasil! Pengingat pengembalian siap digunakan.',
+      tag: 'pustakaloka-test',
+    });
+    if (shown) {
+      notify('Notifikasi tes dikirim ke perangkat.');
+    } else {
+      notify('Tidak dapat menampilkan notifikasi tes. Periksa izin notifikasi perangkat.', 'warning');
+    }
+  }, [data.settings.libraryName, notify]);
 
   const updateSettings = useCallback(
     (patch: Partial<LibrarySettings>) => {
@@ -894,9 +961,13 @@ export function LibraryProvider({ children }: { children: React.ReactNode }) {
     closeWhatsAppPreview,
     sendWhatsAppDirect,
     markWaSent,
+    notificationStatus,
+    notificationPlatform,
     dismissAlert,
     restoreDismissedAlerts,
     requestBrowserNotification,
+    disableNotifications,
+    sendTestNotification,
     updateSettings,
     importBooks,
     importMembers,
