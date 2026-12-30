@@ -29,12 +29,8 @@ jobs:
           java-version: '21'
 
       - name: Install Node dependencies
-        run: |
-          if [ -f package-lock.json ]; then
-            npm ci
-          else
-            npm install
-          fi
+        run: npm install --legacy-peer-deps
+
 
       - name: Build web application
         run: npm run build
