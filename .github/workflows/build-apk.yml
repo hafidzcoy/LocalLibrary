@@ -29,7 +29,10 @@ jobs:
           java-version: '21'
 
       - name: Install Node dependencies
-        run: npm install --legacy-peer-deps
+        run: |
+          npm install --legacy-peer-deps
+          npm install react-is --legacy-peer-deps
+
 
 
       - name: Build web application
