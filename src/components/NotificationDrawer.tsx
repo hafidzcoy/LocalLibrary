@@ -1,21 +1,55 @@
-import React from 'react';
-import { Bell, CalendarClock, Check, RotateCcw, X } from 'lucide-react';
+import React, { useMemo, useState } from 'react';
+import { Bell, CalendarClock, Check, MessageCircle, Pencil, RotateCcw, X } from 'lucide-react';
 import { useLibraryStore } from '../hooks/useLibraryStore';
-import { formatDateID, formatRupiah } from '../utils/dateUtils';
+import type { WhatsAppReminderKind } from '../types/library';
+import { formatDateID, formatRupiah, todayISO } from '../utils/dateUtils';
 
 interface NotificationDrawerProps {
   open: boolean;
   onClose: () => void;
 }
 
+type DrawerFilter = 'semua' | 'due_soon' | 'due_today' | 'overdue';
+
 export function NotificationDrawer({ open, onClose }: NotificationDrawerProps) {
-  const { alerts, data, returnBook, renewLoan, dismissAlert, restoreDismissedAlerts, requestBrowserNotification } =
-    useLibraryStore();
+  const {
+    alerts,
+    data,
+    requestReturnLoan,
+    renewLoan,
+    sendWhatsAppDirect,
+    openWhatsAppPreview,
+    dismissAlert,
+    restoreDismissedAlerts,
+    requestBrowserNotification,
+  } = useLibraryStore();
+
+  const [filter, setFilter] = useState<DrawerFilter>('semua');
+
+  const today = todayISO();
+
+  const visibleAlerts = useMemo(() => {
+    const dismissedSet = new Set(data.dismissedAlertKeys);
+    return alerts.filter((a) => !dismissedSet.has(a.key));
+  }, [alerts, data.dismissedAlertKeys]);
+
+  const counts = useMemo(
+    () => ({
+      semua: visibleAlerts.length,
+      due_soon: visibleAlerts.filter((a) => a.severity === 'due_soon').length,
+      due_today: visibleAlerts.filter((a) => a.severity === 'due_today').length,
+      overdue: visibleAlerts.filter((a) => a.severity === 'overdue').length,
+    }),
+    [visibleAlerts]
+  );
+
+  const filteredAlerts = useMemo(() => {
+    if (filter === 'semua') return visibleAlerts;
+    return visibleAlerts.filter((a) => a.severity === filter);
+  }, [visibleAlerts, filter]);
 
   if (!open) return null;
 
-  const dismissedSet = new Set(data.dismissedAlertKeys);
-  const visibleAlerts = alerts.filter((a) => !dismissedSet.has(a.key));
   const dismissedCount = alerts.length - visibleAlerts.length;
 
   return (
@@ -27,9 +61,9 @@ export function NotificationDrawer({ open, onClose }: NotificationDrawerProps) {
         <div className="px-5 py-4 border-b border-[#DFE5E2] dark:border-[#263330] flex items-center justify-between gap-3">
           <div>
             <h2 className="text-base font-semibold text-[#1A2623] dark:text-[#E7EFEC]">
-              Pengingat Tenggat
+              Pengingat Tenggat & WA
             </h2>
-            <p className="text-xs text-[#52645F] dark:text-[#96AAA4] mt-0.5">
+            <p className="text-xs text-[#52645F] dark:text-[#96AAA4] mt-0.5 tabular-nums">
               {alerts.length > 0
                 ? `${alerts.length} pinjaman perlu perhatian`
                 : 'Semua pinjaman aman tepat waktu'}
@@ -66,19 +100,48 @@ export function NotificationDrawer({ open, onClose }: NotificationDrawerProps) {
           )}
         </div>
 
-        <div className="flex-1 overflow-y-auto px-5 py-4 space-y-3">
-          {visibleAlerts.length === 0 ? (
+        {/* Filter Segmented Control */}
+        {visibleAlerts.length > 0 && (
+          <div className="px-5 pt-3 pb-1">
+            <div className="grid grid-cols-4 gap-1 p-1 rounded-xl bg-[#E8EEEC] dark:bg-[#1A2422]">
+              {(
+                [
+                  ['semua', `Semua (${counts.semua})`],
+                  ['due_soon', `H-1 (${counts.due_soon})`],
+                  ['due_today', `Hari Ini (${counts.due_today})`],
+                  ['overdue', `Telat (${counts.overdue})`],
+                ] as const
+              ).map(([val, label]) => (
+                <button
+                  key={val}
+                  type="button"
+                  onClick={() => setFilter(val)}
+                  className={`min-h-[34px] rounded-lg text-[11px] font-semibold whitespace-nowrap truncate px-1 transition-colors tabular-nums ${
+                    filter === val
+                      ? 'bg-white dark:bg-[#2E6B62] text-[#1A2623] dark:text-white shadow-xs'
+                      : 'text-[#52645F] dark:text-[#96AAA4] hover:text-[#1A2623] dark:hover:text-[#E7EFEC]'
+                  }`}
+                >
+                  {label}
+                </button>
+              ))}
+            </div>
+          </div>
+        )}
+
+        <div className="flex-1 overflow-y-auto px-5 py-3.5 space-y-3">
+          {filteredAlerts.length === 0 ? (
             <div className="py-16 text-center">
               <div className="mx-auto h-12 w-12 rounded-2xl bg-[#E3EEEC] dark:bg-[#1A2E2B] text-[#2E6B62] dark:text-[#5EB0A2] flex items-center justify-center">
                 <Check className="h-6 w-6" />
               </div>
               <p className="mt-3 text-sm font-medium text-[#1A2623] dark:text-[#E7EFEC]">
-                Tidak ada pengingat aktif
+                {visibleAlerts.length === 0 ? 'Tidak ada pengingat aktif' : 'Tidak ada item pada filter ini'}
               </p>
               <p className="mt-1 text-xs text-[#52645F] dark:text-[#96AAA4]">
                 Buku yang melewati tenggat atau mendekati batas kembali akan muncul di sini.
               </p>
-              {dismissedCount > 0 && (
+              {dismissedCount > 0 && visibleAlerts.length === 0 && (
                 <button
                   type="button"
                   onClick={restoreDismissedAlerts}
@@ -89,14 +152,23 @@ export function NotificationDrawer({ open, onClose }: NotificationDrawerProps) {
               )}
             </div>
           ) : (
-            visibleAlerts.map((alert) => {
+            filteredAlerts.map((alert) => {
               const isOverdue = alert.severity === 'overdue';
               const isToday = alert.severity === 'due_today';
+              const waKind: WhatsAppReminderKind = isOverdue
+                ? 'overdue'
+                : isToday
+                  ? 'due_today'
+                  : 'h_minus_1';
+              const sentToday = alert.loan.lastWaSentAt === today;
+
               const statusText = isOverdue
-                ? `Terlambat ${Math.abs(alert.daysDiff)} hari`
+                ? `Terlambat ${Math.abs(alert.daysDiff)} hr`
                 : isToday
                   ? 'Tenggat hari ini'
-                  : `${alert.daysDiff} hari lagi`;
+                  : alert.daysDiff === 1
+                    ? 'H-1 · Besok'
+                    : `${alert.daysDiff} hr lagi`;
 
               return (
                 <div
@@ -106,7 +178,7 @@ export function NotificationDrawer({ open, onClose }: NotificationDrawerProps) {
                   <div className="flex items-start justify-between gap-3">
                     <div className="min-w-0">
                       <p
-                        className={`text-xs font-semibold ${
+                        className={`text-xs font-semibold tabular-nums ${
                           isOverdue
                             ? 'text-[#A6423D] dark:text-[#DF7872]'
                             : isToday
@@ -116,15 +188,18 @@ export function NotificationDrawer({ open, onClose }: NotificationDrawerProps) {
                       >
                         {statusText}
                         <span className="text-[#879893] font-normal"> · Batas {formatDateID(alert.loan.dueDate)}</span>
+                        {sentToday && (
+                          <span className="text-[#2E6B62] dark:text-[#5EB0A2] font-normal"> · WA dikirim hari ini</span>
+                        )}
                       </p>
                       <h3 className="mt-1 text-sm font-semibold text-[#1A2623] dark:text-[#E7EFEC] truncate">
                         {alert.book.title}
                       </h3>
                       <p className="mt-0.5 text-xs text-[#52645F] dark:text-[#96AAA4]">
-                        {alert.member.name} · {alert.member.phone || alert.member.memberCode}
+                        {alert.member.name} · {alert.member.phone || 'Belum ada no. HP'}
                       </p>
                       {isOverdue && alert.estimatedFine > 0 && (
-                        <p className="mt-1 text-xs text-[#A6423D] dark:text-[#DF7872] tabular-nums">
+                        <p className="mt-1 text-xs text-[#A6423D] dark:text-[#DF7872] font-medium tabular-nums">
                           Estimasi denda: {formatRupiah(alert.estimatedFine)}
                         </p>
                       )}
@@ -139,10 +214,32 @@ export function NotificationDrawer({ open, onClose }: NotificationDrawerProps) {
                     </button>
                   </div>
 
+                  {/* Primary WhatsApp Reminder Row */}
                   <div className="mt-3 pt-3 border-t border-[#EDF1EF] dark:border-[#263330] flex items-center gap-2">
                     <button
                       type="button"
-                      onClick={() => returnBook(alert.loan.id)}
+                      onClick={() => sendWhatsAppDirect(alert.loan.id, waKind)}
+                      className="flex-1 min-h-[40px] rounded-xl bg-[#E3EEEC] dark:bg-[#1D322E] text-[#1F4F48] dark:text-[#84CBC0] text-xs font-semibold hover:bg-[#D2E4E1] dark:hover:bg-[#26423D] flex items-center justify-center gap-1.5 transition-colors"
+                    >
+                      <MessageCircle className="h-3.5 w-3.5" />
+                      {sentToday ? 'Kirim Ulang WA' : 'Kirim WA'}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => openWhatsAppPreview(alert.loan.id, waKind)}
+                      title="Pratinjau & salin pesan WhatsApp"
+                      aria-label="Pratinjau pesan WhatsApp"
+                      className="h-[40px] w-[40px] rounded-xl border border-[#DFE5E2] dark:border-[#2F3F3B] text-[#52645F] dark:text-[#96AAA4] hover:text-[#1A2623] dark:hover:text-[#E7EFEC] hover:bg-[#EDF1EF] dark:hover:bg-[#263330] flex items-center justify-center shrink-0 transition-colors"
+                    >
+                      <Pencil className="h-3.5 w-3.5" />
+                    </button>
+                  </div>
+
+                  {/* Return / Renew Row */}
+                  <div className="mt-2 flex items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={() => requestReturnLoan(alert.loan.id)}
                       className="flex-1 min-h-[38px] rounded-xl bg-[#2E6B62] text-white dark:bg-[#5EB0A2] dark:text-[#0E1413] text-xs font-semibold hover:bg-[#24554E] dark:hover:bg-[#74C1B4] flex items-center justify-center gap-1.5 transition-colors"
                     >
                       <RotateCcw className="h-3.5 w-3.5" />

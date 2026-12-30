@@ -1,23 +1,25 @@
 import React, { useMemo, useState } from 'react';
 import { addMonths, subMonths } from 'date-fns';
-import { ChevronLeft, ChevronRight, Download, Printer, RotateCcw } from 'lucide-react';
+import { Check, ChevronLeft, ChevronRight, Download, MessageCircle, Printer, RotateCcw } from 'lucide-react';
 import { Bar, BarChart, CartesianGrid, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts';
 import { useLibraryStore } from '../hooks/useLibraryStore';
 import {
   daysUntilDue,
   formatDateID,
   formatMonthYearID,
+  formatRupiah,
   formatShortMonthID,
   isInMonth,
   wasReturnedLate,
 } from '../utils/dateUtils';
 import { downloadTextFile } from '../utils/storage';
+import { getLoanFineInfo } from '../utils/whatsapp';
 
 export function ReportsView() {
-  const { data, theme, returnBook, notify } = useLibraryStore();
+  const { data, theme, requestReturnLoan, toggleFinePaid, sendWhatsAppDirect, notify } = useLibraryStore();
 
   const [cursorDate, setCursorDate] = useState(() => new Date());
-  const [statusFilter, setStatusFilter] = useState<'semua' | 'dipinjam' | 'dikembalikan' | 'terlambat'>('semua');
+  const [statusFilter, setStatusFilter] = useState<'semua' | 'dipinjam' | 'dikembalikan' | 'terlambat' | 'denda'>('semua');
 
   const selectedYear = cursorDate.getFullYear();
   const selectedMonth = cursorDate.getMonth();
@@ -37,8 +39,26 @@ export function ReportsView() {
     const active = monthlyLoans.filter((l) => l.status === 'dipinjam').length;
     const lateReturns = monthlyLoans.filter((l) => l.status === 'dikembalikan' && wasReturnedLate(l.dueDate, l.returnedAt) > 0).length;
     const activeOverdue = monthlyLoans.filter((l) => l.status === 'dipinjam' && daysUntilDue(l.dueDate) < 0).length;
-    return { total, returned, active, lateTotal: lateReturns + activeOverdue };
-  }, [monthlyLoans]);
+
+    let totalFine = 0;
+    let paidFine = 0;
+    let unpaidFine = 0;
+    let fineCount = 0;
+
+    for (const loan of monthlyLoans) {
+      const info = getLoanFineInfo(loan, data.settings.finePerDay);
+      if (!info.hasFine) continue;
+      fineCount += 1;
+      totalFine += info.fineAmount;
+      if (loan.status === 'dikembalikan' && info.finePaid) {
+        paidFine += info.fineAmount;
+      } else {
+        unpaidFine += info.fineAmount;
+      }
+    }
+
+    return { total, returned, active, lateTotal: lateReturns + activeOverdue, totalFine, paidFine, unpaidFine, fineCount };
+  }, [monthlyLoans, data.settings.finePerDay]);
 
   // 6-month trend ending at selected month
   const trendData = useMemo(() => {
@@ -77,19 +97,39 @@ export function ReportsView() {
         if (l.status === 'dipinjam') return daysUntilDue(l.dueDate) < 0;
         return wasReturnedLate(l.dueDate, l.returnedAt) > 0;
       }
+      if (statusFilter === 'denda') {
+        return getLoanFineInfo(l, data.settings.finePerDay).hasFine;
+      }
       return true;
     });
-  }, [monthlyLoans, statusFilter]);
+  }, [monthlyLoans, statusFilter, data.settings.finePerDay]);
 
   const handleExportCSV = async () => {
-    const headers = ['Tanggal Pinjam', 'Tenggat', 'Tanggal Kembali', 'Kode Buku', 'Judul Buku', 'ID Anggota', 'Nama Anggota', 'Status', 'Keterlambatan (hari)'];
+    const headers = [
+      'Tanggal Pinjam',
+      'Tenggat',
+      'Tanggal Kembali',
+      'Kode Buku',
+      'Judul Buku',
+      'ID Anggota',
+      'Nama Anggota',
+      'Status',
+      'Keterlambatan (hari)',
+      'Denda (Rp)',
+      'Status Denda',
+    ];
     const rows = monthlyLoans.map((l) => {
       const book = bookMap.get(l.bookId);
       const member = memberMap.get(l.memberId);
-      const lateDays =
-        l.status === 'dikembalikan'
-          ? wasReturnedLate(l.dueDate, l.returnedAt)
-          : Math.max(0, -daysUntilDue(l.dueDate));
+      const fineInfo = getLoanFineInfo(l, data.settings.finePerDay);
+      const fineStatusLabel = !fineInfo.hasFine
+        ? '-'
+        : l.status === 'dipinjam'
+          ? 'Berjalan'
+          : fineInfo.finePaid
+            ? 'Lunas'
+            : 'Belum Lunas';
+
       return [
         l.borrowedAt,
         l.dueDate,
@@ -99,7 +139,9 @@ export function ReportsView() {
         member?.memberCode ?? '',
         `"${(member?.name ?? '').replace(/"/g, '""')}"`,
         l.status === 'dikembalikan' ? 'Dikembalikan' : 'Dipinjam',
-        String(lateDays),
+        String(fineInfo.lateDays),
+        String(fineInfo.fineAmount),
+        fineStatusLabel,
       ].join(',');
     });
     const csv = '\uFEFF' + [headers.join(','), ...rows].join('\n');
@@ -196,6 +238,39 @@ export function ReportsView() {
         </div>
       </div>
 
+      {/* Ringkasan Denda Bulan Ini */}
+      <section className="rounded-2xl bg-white dark:bg-[#151D1B] border border-[#DFE5E2] dark:border-[#263330] p-4 sm:p-5">
+        <div className="flex flex-col sm:flex-row sm:items-baseline justify-between gap-1 mb-3.5">
+          <h2 className="text-sm font-semibold text-[#1A2623] dark:text-[#E7EFEC]">
+            Ringkasan Denda Bulan Ini
+          </h2>
+          <p className="text-xs text-[#52645F] dark:text-[#96AAA4] tabular-nums">
+            Tarif aktif: {data.settings.finePerDay > 0 ? `${formatRupiah(data.settings.finePerDay)} / buku / hari` : 'Nonaktif'}
+            {stats.fineCount > 0 ? ` · ${stats.fineCount} transaksi berdenda` : ''}
+          </p>
+        </div>
+        <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 sm:gap-4 pt-3 border-t border-[#EDF1EF] dark:border-[#263330]">
+          <div>
+            <p className="text-xs text-[#52645F] dark:text-[#96AAA4]">Total Denda</p>
+            <p className="mt-1 font-display text-xl sm:text-2xl font-semibold text-[#1A2623] dark:text-[#E7EFEC] tabular-nums">
+              {formatRupiah(stats.totalFine)}
+            </p>
+          </div>
+          <div>
+            <p className="text-xs text-[#52645F] dark:text-[#96AAA4]">Sudah Lunas</p>
+            <p className="mt-1 font-display text-xl sm:text-2xl font-semibold text-[#2E6B62] dark:text-[#5EB0A2] tabular-nums">
+              {formatRupiah(stats.paidFine)}
+            </p>
+          </div>
+          <div>
+            <p className="text-xs text-[#52645F] dark:text-[#96AAA4]">Belum Lunas / Berjalan</p>
+            <p className="mt-1 font-display text-xl sm:text-2xl font-semibold text-[#A6423D] dark:text-[#DF7872] tabular-nums">
+              {formatRupiah(stats.unpaidFine)}
+            </p>
+          </div>
+        </div>
+      </section>
+
       {/* Chart + Top Books */}
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-5">
         <section className="lg:col-span-2 rounded-2xl bg-white dark:bg-[#151D1B] border border-[#DFE5E2] dark:border-[#263330] p-5">
@@ -285,13 +360,14 @@ export function ReportsView() {
             </h2>
           </div>
 
-          <div className="inline-flex items-center p-1 rounded-lg bg-[#E8EEEC] dark:bg-[#1A2422] self-start no-print">
+          <div className="inline-flex items-center p-1 rounded-lg bg-[#E8EEEC] dark:bg-[#1A2422] self-start overflow-x-auto max-w-full no-print">
             {(
               [
                 ['semua', 'Semua'],
                 ['dipinjam', 'Dipinjam'],
                 ['dikembalikan', 'Kembali'],
                 ['terlambat', 'Terlambat'],
+                ['denda', 'Denda'],
               ] as const
             ).map(([val, label]) => (
               <button
@@ -324,6 +400,7 @@ export function ReportsView() {
                   <th className="py-3 px-4 whitespace-nowrap">Pinjam</th>
                   <th className="py-3 px-4 whitespace-nowrap">Tenggat</th>
                   <th className="py-3 px-4 whitespace-nowrap">Status</th>
+                  <th className="py-3 px-4 whitespace-nowrap">Denda</th>
                   <th className="py-3 px-5 text-right whitespace-nowrap no-print">Aksi</th>
                 </tr>
               </thead>
@@ -331,8 +408,9 @@ export function ReportsView() {
                 {filteredTransactions.map((loan) => {
                   const book = bookMap.get(loan.bookId);
                   const member = memberMap.get(loan.memberId);
-                  const lateActive = loan.status === 'dipinjam' && daysUntilDue(loan.dueDate) < 0 ? Math.abs(daysUntilDue(loan.dueDate)) : 0;
-                  const lateReturned = loan.status === 'dikembalikan' ? wasReturnedLate(loan.dueDate, loan.returnedAt) : 0;
+                  const fineInfo = getLoanFineInfo(loan, data.settings.finePerDay);
+                  const lateActive = loan.status === 'dipinjam' ? fineInfo.lateDays : 0;
+                  const lateReturned = loan.status === 'dikembalikan' ? fineInfo.lateDays : 0;
 
                   let statusText = 'Dipinjam';
                   let statusClass = 'text-[#1A2623] dark:text-[#CFE0DC]';
@@ -365,16 +443,83 @@ export function ReportsView() {
                       <td className={`py-3 px-4 text-xs whitespace-nowrap tabular-nums ${statusClass}`}>
                         {statusText}
                       </td>
+                      <td className="py-3 px-4 text-xs whitespace-nowrap tabular-nums">
+                        {!fineInfo.hasFine ? (
+                          <span className="text-[#879893]">-</span>
+                        ) : (
+                          <div>
+                            <p
+                              className={`font-semibold ${
+                                loan.status === 'dikembalikan' && fineInfo.finePaid
+                                  ? 'text-[#2E6B62] dark:text-[#5EB0A2]'
+                                  : 'text-[#A6423D] dark:text-[#DF7872]'
+                              }`}
+                            >
+                              {formatRupiah(fineInfo.fineAmount)}
+                            </p>
+                            <p className="text-[11px] text-[#52645F] dark:text-[#96AAA4]">
+                              {loan.status === 'dipinjam'
+                                ? 'Berjalan'
+                                : fineInfo.finePaid
+                                  ? 'Lunas'
+                                  : 'Belum Lunas'}
+                            </p>
+                          </div>
+                        )}
+                      </td>
                       <td className="py-3 px-5 text-right whitespace-nowrap no-print">
                         {loan.status === 'dipinjam' ? (
-                          <button
-                            type="button"
-                            onClick={() => returnBook(loan.id)}
-                            className="inline-flex items-center gap-1 rounded-lg bg-[#E3EEEC] dark:bg-[#1D322E] text-[#1F4F48] dark:text-[#84CBC0] px-2.5 py-1.5 text-xs font-semibold hover:bg-[#D2E4E1] dark:hover:bg-[#26423D]"
-                          >
-                            <RotateCcw className="h-3.5 w-3.5" />
-                            Kembali
-                          </button>
+                          <div className="inline-flex items-center justify-end gap-1.5">
+                            <button
+                              type="button"
+                              onClick={() => sendWhatsAppDirect(loan.id)}
+                              title="Kirim pengingat WhatsApp"
+                              aria-label={`Kirim pengingat WhatsApp ke ${member?.name ?? 'anggota'}`}
+                              className="h-8 w-8 rounded-lg border border-[#DFE5E2] dark:border-[#263330] text-[#2E6B62] dark:text-[#5EB0A2] hover:bg-[#EBF4F2] dark:hover:bg-[#192825] inline-flex items-center justify-center"
+                            >
+                              <MessageCircle className="h-3.5 w-3.5" />
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => requestReturnLoan(loan.id)}
+                              className="inline-flex items-center gap-1 rounded-lg bg-[#E3EEEC] dark:bg-[#1D322E] text-[#1F4F48] dark:text-[#84CBC0] px-2.5 py-1.5 text-xs font-semibold hover:bg-[#D2E4E1] dark:hover:bg-[#26423D]"
+                            >
+                              <RotateCcw className="h-3.5 w-3.5" />
+                              Kembali
+                            </button>
+                          </div>
+                        ) : fineInfo.hasFine ? (
+                          <div className="inline-flex items-center justify-end gap-1.5">
+                            {!fineInfo.finePaid && (
+                              <button
+                                type="button"
+                                onClick={() => sendWhatsAppDirect(loan.id, 'overdue')}
+                                title="Kirim tagihan denda lewat WhatsApp"
+                                aria-label={`Kirim tagihan WhatsApp ke ${member?.name ?? 'anggota'}`}
+                                className="h-8 w-8 rounded-lg border border-[#DFE5E2] dark:border-[#263330] text-[#2E6B62] dark:text-[#5EB0A2] hover:bg-[#EBF4F2] dark:hover:bg-[#192825] inline-flex items-center justify-center"
+                              >
+                                <MessageCircle className="h-3.5 w-3.5" />
+                              </button>
+                            )}
+                            <button
+                              type="button"
+                              onClick={() => toggleFinePaid(loan.id)}
+                              className={`inline-flex items-center gap-1 rounded-lg px-2.5 py-1.5 text-xs font-semibold transition-colors ${
+                                fineInfo.finePaid
+                                  ? 'border border-[#DFE5E2] dark:border-[#2F3F3B] text-[#52645F] dark:text-[#96AAA4] hover:bg-[#EDF1EF] dark:hover:bg-[#263330]'
+                                  : 'bg-[#2E6B62] text-white dark:bg-[#5EB0A2] dark:text-[#0E1413] hover:bg-[#24554E] dark:hover:bg-[#74C1B4]'
+                              }`}
+                            >
+                              {fineInfo.finePaid ? (
+                                'Batal Lunas'
+                              ) : (
+                                <>
+                                  <Check className="h-3.5 w-3.5" />
+                                  Lunas
+                                </>
+                              )}
+                            </button>
+                          </div>
                         ) : (
                           <span className="text-xs text-[#879893] tabular-nums">
                             {formatDateID(loan.returnedAt)}

@@ -4,6 +4,7 @@ import {
   BookOpen,
   Camera,
   CheckCircle2,
+  MessageCircle,
   RotateCcw,
   ScanLine,
   Search,
@@ -33,8 +34,8 @@ export function ScanView({ initialMode = 'pinjam' }: ScanViewProps) {
     findBookByCode,
     findMemberByCode,
     borrowBook,
-    returnBook,
-    returnBookByCode,
+    requestReturnLoan,
+    sendWhatsAppDirect,
   } = useLibraryStore();
 
   const [mode, setMode] = useState<'pinjam' | 'kembali'>(initialMode);
@@ -72,12 +73,18 @@ export function ScanView({ initialMode = 'pinjam' }: ScanViewProps) {
         pushHistory(`Kode "${code}" tidak dikenali sebagai buku di katalog.`, 'error');
         return;
       }
-      const res = returnBookByCode(code);
-      if (res.ok) {
-        pushHistory(res.message, res.message.includes('terlambat') ? 'warning' : 'success');
-      } else {
-        pushHistory(res.message, 'warning');
+      const activeLoan = data.loans.find((l) => l.bookId === book.id && l.status === 'dipinjam');
+      if (!activeLoan) {
+        pushHistory(`Tidak ada pinjaman aktif untuk "${book.title}".`, 'warning');
+        return;
       }
+      requestReturnLoan(activeLoan.id, (res, lateDays) => {
+        if (res.ok) {
+          pushHistory(res.message, lateDays > 0 ? 'warning' : 'success');
+        } else {
+          pushHistory(res.message, 'warning');
+        }
+      });
       return;
     }
 
@@ -506,17 +513,29 @@ export function ScanView({ initialMode = 'pinjam' }: ScanViewProps) {
                         </p>
                       )}
                     </div>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        const res = returnBook(loan.id);
-                        if (res.ok) pushHistory(res.message, lateDays > 0 ? 'warning' : 'success');
-                      }}
-                      className="min-h-[40px] rounded-xl bg-[#2E6B62] text-white dark:bg-[#5EB0A2] dark:text-[#0E1413] px-4 text-xs font-semibold hover:bg-[#24554E] dark:hover:bg-[#74C1B4] inline-flex items-center justify-center gap-1.5 whitespace-nowrap shrink-0 transition-colors"
-                    >
-                      <RotateCcw className="h-3.5 w-3.5" />
-                      Kembalikan
-                    </button>
+                    <div className="flex items-center gap-2 shrink-0">
+                      <button
+                        type="button"
+                        onClick={() => sendWhatsAppDirect(loan.id)}
+                        title="Kirim pengingat WhatsApp"
+                        aria-label={`Kirim WhatsApp ke ${member?.name ?? 'anggota'}`}
+                        className="h-[40px] w-[40px] rounded-xl border border-[#DFE5E2] dark:border-[#263330] text-[#2E6B62] dark:text-[#5EB0A2] hover:bg-[#EBF4F2] dark:hover:bg-[#192825] inline-flex items-center justify-center transition-colors"
+                      >
+                        <MessageCircle className="h-4 w-4" />
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          requestReturnLoan(loan.id, (res, lateDays) => {
+                            if (res.ok) pushHistory(res.message, lateDays > 0 ? 'warning' : 'success');
+                          })
+                        }
+                        className="min-h-[40px] rounded-xl bg-[#2E6B62] text-white dark:bg-[#5EB0A2] dark:text-[#0E1413] px-4 text-xs font-semibold hover:bg-[#24554E] dark:hover:bg-[#74C1B4] inline-flex items-center justify-center gap-1.5 whitespace-nowrap transition-colors"
+                      >
+                        <RotateCcw className="h-3.5 w-3.5" />
+                        Kembalikan
+                      </button>
+                    </div>
                   </li>
                 );
               })}

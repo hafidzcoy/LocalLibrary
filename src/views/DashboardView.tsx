@@ -5,13 +5,14 @@ import {
   BookMarked,
   BookOpen,
   CalendarClock,
+  MessageCircle,
   RotateCcw,
   ScanLine,
   UserPlus,
 } from 'lucide-react';
 import { useLibraryStore } from '../hooks/useLibraryStore';
 import type { TabId } from '../types/library';
-import { formatDateID, formatMonthYearID, isInMonth } from '../utils/dateUtils';
+import { formatDateID, formatMonthYearID, formatRupiah, isInMonth, todayISO } from '../utils/dateUtils';
 import { PWAInstallButton } from '../components/PWAInstallButton';
 
 interface DashboardViewProps {
@@ -21,7 +22,8 @@ interface DashboardViewProps {
 }
 
 export function DashboardView({ onNavigate, onOpenScanMode, onOpenNotifications }: DashboardViewProps) {
-  const { data, alerts, returnBook, renewLoan } = useLibraryStore();
+  const { data, alerts, requestReturnLoan, renewLoan, sendWhatsAppDirect } = useLibraryStore();
+  const today = todayISO();
 
   const now = new Date();
   const totalCopies = data.books.reduce((acc, b) => acc + b.totalCopies, 0);
@@ -201,8 +203,12 @@ export function DashboardView({ onNavigate, onOpenScanMode, onOpenNotifications 
                   : isToday
                     ? 'Tenggat hari ini'
                     : isSoon
-                      ? `${alert.daysDiff} hr lagi`
+                      ? alert.daysDiff === 1
+                        ? 'H-1 · Besok'
+                        : `${alert.daysDiff} hr lagi`
                       : `Batas ${formatDateID(loan.dueDate)}`;
+                const waKind = isOverdue ? 'overdue' : isToday ? 'due_today' : 'h_minus_1';
+                const sentToday = loan.lastWaSentAt === today;
 
                 return (
                   <li
@@ -213,12 +219,16 @@ export function DashboardView({ onNavigate, onOpenScanMode, onOpenNotifications 
                       <p className="text-sm font-semibold text-[#1A2623] dark:text-[#E7EFEC] truncate">
                         {book?.title ?? 'Buku dihapus'}
                       </p>
-                      <p className="text-xs text-[#52645F] dark:text-[#96AAA4] mt-0.5 truncate">
+                      <p className="text-xs text-[#52645F] dark:text-[#96AAA4] mt-0.5 truncate tabular-nums">
                         {member?.name ?? 'Anggota'} · <span className="font-mono">{book?.code ?? '-'}</span>
+                        {isOverdue && alert.estimatedFine > 0 ? (
+                          <span className="text-[#A6423D] dark:text-[#DF7872]"> · Denda {formatRupiah(alert.estimatedFine)}</span>
+                        ) : null}
+                        {sentToday ? <span className="text-[#2E6B62] dark:text-[#5EB0A2]"> · WA dikirim</span> : null}
                       </p>
                     </div>
 
-                    <div className="flex items-center justify-between sm:justify-end gap-3 shrink-0">
+                    <div className="flex items-center justify-between sm:justify-end gap-2.5 shrink-0">
                       <span
                         className={`text-xs font-medium tabular-nums whitespace-nowrap ${
                           isOverdue
@@ -236,15 +246,25 @@ export function DashboardView({ onNavigate, onOpenScanMode, onOpenNotifications 
                       <div className="flex items-center gap-1.5">
                         <button
                           type="button"
+                          onClick={() => sendWhatsAppDirect(loan.id, waKind)}
+                          title="Kirim pengingat WhatsApp"
+                          aria-label={`Kirim pengingat WhatsApp ke ${member?.name ?? 'anggota'}`}
+                          className="h-9 w-9 rounded-lg border border-[#DFE5E2] dark:border-[#263330] text-[#2E6B62] dark:text-[#5EB0A2] hover:bg-[#EBF4F2] dark:hover:bg-[#192825] flex items-center justify-center transition-colors"
+                        >
+                          <MessageCircle className="h-4 w-4" />
+                        </button>
+                        <button
+                          type="button"
                           onClick={() => renewLoan(loan.id)}
                           title="Perpanjang masa pinjam"
+                          aria-label="Perpanjang masa pinjam"
                           className="h-9 w-9 rounded-lg border border-[#DFE5E2] dark:border-[#263330] text-[#52645F] dark:text-[#96AAA4] hover:text-[#1A2623] dark:hover:text-[#E7EFEC] hover:bg-[#EDF1EF] dark:hover:bg-[#263330] flex items-center justify-center transition-colors"
                         >
                           <CalendarClock className="h-4 w-4" />
                         </button>
                         <button
                           type="button"
-                          onClick={() => returnBook(loan.id)}
+                          onClick={() => requestReturnLoan(loan.id)}
                           className="min-h-[36px] rounded-lg bg-[#E3EEEC] dark:bg-[#1D322E] text-[#1F4F48] dark:text-[#84CBC0] px-3 text-xs font-semibold hover:bg-[#D2E4E1] dark:hover:bg-[#26423D] whitespace-nowrap transition-colors"
                         >
                           Kembali

@@ -1,7 +1,15 @@
-import React, { createContext, useCallback, useContext, useEffect, useMemo, useState } from 'react';
-import type { Book, DueAlert, LibraryData, LibrarySettings, LoanRecord, Member } from '../types/library';
+import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
+import type {
+  Book,
+  DueAlert,
+  LibraryData,
+  LibrarySettings,
+  LoanRecord,
+  Member,
+  WhatsAppReminderKind,
+} from '../types/library';
 import type { ImportedBookDraft, ImportedMemberDraft } from '../utils/dataTransfer';
-import { addDaysISO, daysUntilDue, todayISO } from '../utils/dateUtils';
+import { addDaysISO, daysUntilDue, formatRupiah, todayISO } from '../utils/dateUtils';
 import { createSampleData } from '../utils/seedData';
 import {
   generateId,
@@ -12,6 +20,14 @@ import {
   saveLibraryData,
   saveThemePreference,
 } from '../utils/storage';
+import {
+  buildWhatsAppUrl,
+  DEFAULT_WA_TEMPLATES,
+  getLoanFineInfo,
+  openExternalWhatsAppLink,
+  renderWhatsAppMessage,
+  resolveWhatsAppKind,
+} from '../utils/whatsapp';
 
 interface ActionResult {
   ok: boolean;
@@ -49,10 +65,22 @@ interface LibraryContextValue {
 
   // Circulation actions
   borrowBook: (bookId: string, memberId: string, dueDate?: string, notes?: string) => ActionResult;
-  returnBook: (loanId: string) => ActionResult;
+  returnBook: (loanId: string, options?: { finePaid?: boolean }) => ActionResult;
   returnBookByCode: (bookCode: string) => ActionResult;
+  requestReturnLoan: (loanId: string, onCompleted?: (res: ActionResult, lateDays: number) => void) => void;
+  pendingReturnLoanId: string | null;
+  confirmPendingReturn: (finePaid: boolean) => ActionResult | null;
+  cancelPendingReturn: () => void;
+  toggleFinePaid: (loanId: string) => ActionResult;
   renewLoan: (loanId: string, extraDays?: number) => ActionResult;
   deleteLoan: (loanId: string) => void;
+
+  // WhatsApp reminder actions
+  waPreview: { loanId: string; kind: WhatsAppReminderKind } | null;
+  openWhatsAppPreview: (loanId: string, kind?: WhatsAppReminderKind) => void;
+  closeWhatsAppPreview: () => void;
+  sendWhatsAppDirect: (loanId: string, kind?: WhatsAppReminderKind) => void;
+  markWaSent: (loanId: string, kind: WhatsAppReminderKind) => void;
 
   // Notification actions
   dismissAlert: (alertKey: string) => void;
@@ -78,6 +106,9 @@ export function LibraryProvider({ children }: { children: React.ReactNode }) {
   const [data, setData] = useState<LibraryData>(() => loadLibraryData());
   const [theme, setTheme] = useState<'light' | 'dark'>(() => loadThemePreference());
   const [toast, setToast] = useState<ToastState | null>(null);
+  const [pendingReturnLoanId, setPendingReturnLoanId] = useState<string | null>(null);
+  const [waPreview, setWaPreview] = useState<{ loanId: string; kind: WhatsAppReminderKind } | null>(null);
+  const returnCallbackRef = useRef<((res: ActionResult, lateDays: number) => void) | null>(null);
 
   useEffect(() => {
     saveLibraryData(data);
@@ -382,32 +413,47 @@ export function LibraryProvider({ children }: { children: React.ReactNode }) {
   );
 
   const returnBook = useCallback(
-    (loanId: string): ActionResult => {
+    (loanId: string, options?: { finePaid?: boolean }): ActionResult => {
       const loan = data.loans.find((l) => l.id === loanId);
       if (!loan) return { ok: false, message: 'Data peminjaman tidak ditemukan.' };
       if (loan.status === 'dikembalikan') return { ok: false, message: 'Buku ini sudah dikembalikan sebelumnya.' };
 
       const book = data.books.find((b) => b.id === loan.bookId);
-      const lateDays = daysUntilDue(loan.dueDate) < 0 ? Math.abs(daysUntilDue(loan.dueDate)) : 0;
+      const diff = daysUntilDue(loan.dueDate);
+      const lateDays = diff < 0 ? Math.abs(diff) : 0;
+      const fineAmount = lateDays * Math.max(0, data.settings.finePerDay || 0);
+      const hasFine = fineAmount > 0;
+      const isPaid = hasFine ? Boolean(options?.finePaid) : false;
+      const today = todayISO();
+
+      const updatedLoan: LoanRecord = {
+        ...loan,
+        status: 'dikembalikan',
+        returnedAt: today,
+        lateDays,
+        fineAmount,
+        finePaid: hasFine ? isPaid : undefined,
+        finePaidAt: hasFine && isPaid ? today : undefined,
+      };
 
       setData((prev) => ({
         ...prev,
-        loans: prev.loans.map((l) =>
-          l.id === loanId ? { ...l, status: 'dikembalikan', returnedAt: todayISO() } : l
-        ),
+        loans: prev.loans.map((l) => (l.id === loanId ? updatedLoan : l)),
         books: prev.books.map((b) =>
           b.id === loan.bookId ? { ...b, availableCopies: Math.min(b.totalCopies, b.availableCopies + 1) } : b
         ),
       }));
 
-      const msg =
-        lateDays > 0
-          ? `Buku "${book?.title ?? ''}" dikembalikan (terlambat ${lateDays} hari).`
-          : `Buku "${book?.title ?? ''}" berhasil dikembalikan tepat waktu.`;
+      let msg = `Buku "${book?.title ?? ''}" berhasil dikembalikan tepat waktu.`;
+      if (lateDays > 0 && hasFine) {
+        msg = `Buku "${book?.title ?? ''}" dikembalikan (telat ${lateDays} hr, denda ${formatRupiah(fineAmount)} — ${isPaid ? 'Lunas' : 'Belum Lunas'}).`;
+      } else if (lateDays > 0) {
+        msg = `Buku "${book?.title ?? ''}" dikembalikan (terlambat ${lateDays} hari).`;
+      }
       notify(msg, lateDays > 0 ? 'warning' : 'success');
-      return { ok: true, message: msg, loan };
+      return { ok: true, message: msg, loan: updatedLoan };
     },
-    [data.loans, data.books, notify]
+    [data.loans, data.books, data.settings.finePerDay, notify]
   );
 
   const returnBookByCode = useCallback(
@@ -419,6 +465,132 @@ export function LibraryProvider({ children }: { children: React.ReactNode }) {
       return returnBook(activeLoan.id);
     },
     [findBookByCode, data.loans, returnBook]
+  );
+
+  const requestReturnLoan = useCallback(
+    (loanId: string, onCompleted?: (res: ActionResult, lateDays: number) => void) => {
+      const loan = data.loans.find((l) => l.id === loanId);
+      if (!loan || loan.status !== 'dipinjam') return;
+      const diff = daysUntilDue(loan.dueDate);
+      const lateDays = diff < 0 ? Math.abs(diff) : 0;
+      const fineAmount = lateDays * Math.max(0, data.settings.finePerDay || 0);
+
+      if (lateDays > 0 && fineAmount > 0) {
+        returnCallbackRef.current = onCompleted ?? null;
+        setPendingReturnLoanId(loanId);
+        return;
+      }
+
+      const res = returnBook(loanId);
+      onCompleted?.(res, lateDays);
+    },
+    [data.loans, data.settings.finePerDay, returnBook]
+  );
+
+  const confirmPendingReturn = useCallback(
+    (finePaid: boolean): ActionResult | null => {
+      if (!pendingReturnLoanId) return null;
+      const loan = data.loans.find((l) => l.id === pendingReturnLoanId);
+      const lateDays = loan && daysUntilDue(loan.dueDate) < 0 ? Math.abs(daysUntilDue(loan.dueDate)) : 0;
+      const res = returnBook(pendingReturnLoanId, { finePaid });
+      const cb = returnCallbackRef.current;
+      returnCallbackRef.current = null;
+      setPendingReturnLoanId(null);
+      cb?.(res, lateDays);
+      return res;
+    },
+    [pendingReturnLoanId, data.loans, returnBook]
+  );
+
+  const cancelPendingReturn = useCallback(() => {
+    returnCallbackRef.current = null;
+    setPendingReturnLoanId(null);
+  }, []);
+
+  const toggleFinePaid = useCallback(
+    (loanId: string): ActionResult => {
+      const loan = data.loans.find((l) => l.id === loanId);
+      if (!loan || loan.status !== 'dikembalikan') {
+        return { ok: false, message: 'Transaksi pengembalian tidak ditemukan.' };
+      }
+      const fineInfo = getLoanFineInfo(loan, data.settings.finePerDay);
+      if (!fineInfo.hasFine) {
+        return { ok: false, message: 'Transaksi ini tidak memiliki denda.' };
+      }
+      const nextPaid = !fineInfo.finePaid;
+      const paidDate = nextPaid ? todayISO() : undefined;
+
+      setData((prev) => ({
+        ...prev,
+        loans: prev.loans.map((l) =>
+          l.id === loanId
+            ? {
+                ...l,
+                lateDays: fineInfo.lateDays,
+                fineAmount: fineInfo.fineAmount,
+                finePaid: nextPaid,
+                finePaidAt: paidDate,
+              }
+            : l
+        ),
+      }));
+
+      const msg = nextPaid
+        ? `Denda ${formatRupiah(fineInfo.fineAmount)} ditandai Lunas.`
+        : `Status denda diubah menjadi Belum Lunas.`;
+      notify(msg, nextPaid ? 'success' : 'warning');
+      return { ok: true, message: msg };
+    },
+    [data.loans, data.settings.finePerDay, notify]
+  );
+
+  const markWaSent = useCallback((loanId: string, kind: WhatsAppReminderKind) => {
+    const today = todayISO();
+    setData((prev) => ({
+      ...prev,
+      loans: prev.loans.map((l) => (l.id === loanId ? { ...l, lastWaSentAt: today, lastWaKind: kind } : l)),
+    }));
+  }, []);
+
+  const openWhatsAppPreview = useCallback(
+    (loanId: string, kind?: WhatsAppReminderKind) => {
+      const loan = data.loans.find((l) => l.id === loanId);
+      if (!loan) return;
+      setWaPreview({ loanId, kind: kind ?? resolveWhatsAppKind(loan) });
+    },
+    [data.loans]
+  );
+
+  const closeWhatsAppPreview = useCallback(() => {
+    setWaPreview(null);
+  }, []);
+
+  const sendWhatsAppDirect = useCallback(
+    (loanId: string, kind?: WhatsAppReminderKind) => {
+      const loan = data.loans.find((l) => l.id === loanId);
+      if (!loan) return;
+      const book = data.books.find((b) => b.id === loan.bookId);
+      const member = data.members.find((m) => m.id === loan.memberId);
+      const resolvedKind = kind ?? resolveWhatsAppKind(loan);
+      const message = renderWhatsAppMessage({
+        kind: resolvedKind,
+        book,
+        member,
+        loan,
+        settings: data.settings,
+      });
+      const url = buildWhatsAppUrl(member?.phone, message);
+      if (!url) {
+        notify('Nomor WhatsApp anggota belum valid. Anda dapat menyalin pesan dari pratinjau.', 'warning');
+        setWaPreview({ loanId, kind: resolvedKind });
+        return;
+      }
+
+      markWaSent(loanId, resolvedKind);
+      openExternalWhatsAppLink(url);
+      notify(`Membuka WhatsApp untuk ${member?.name ?? 'anggota'}...`);
+    },
+    [data.loans, data.books, data.members, data.settings, markWaSent, notify]
   );
 
   const renewLoan = useCallback(
@@ -651,7 +823,15 @@ export function LibraryProvider({ children }: { children: React.ReactNode }) {
           books: parsed.books!,
           members: parsed.members!,
           loans: parsed.loans!,
-          settings: { ...prev.settings, ...(parsed.settings ?? {}) },
+          settings: {
+            ...prev.settings,
+            ...(parsed.settings ?? {}),
+            waTemplates: {
+              ...DEFAULT_WA_TEMPLATES,
+              ...(prev.settings.waTemplates ?? {}),
+              ...(parsed.settings?.waTemplates ?? {}),
+            },
+          },
           dismissedAlertKeys: [],
           updatedAt: new Date().toISOString(),
         }));
@@ -702,8 +882,18 @@ export function LibraryProvider({ children }: { children: React.ReactNode }) {
     borrowBook,
     returnBook,
     returnBookByCode,
+    requestReturnLoan,
+    pendingReturnLoanId,
+    confirmPendingReturn,
+    cancelPendingReturn,
+    toggleFinePaid,
     renewLoan,
     deleteLoan,
+    waPreview,
+    openWhatsAppPreview,
+    closeWhatsAppPreview,
+    sendWhatsAppDirect,
+    markWaSent,
     dismissAlert,
     restoreDismissedAlerts,
     requestBrowserNotification,

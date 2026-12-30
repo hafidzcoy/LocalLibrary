@@ -8,6 +8,7 @@ import {
   Layers,
   Leaf,
   Library,
+  MessageCircle,
   Moon,
   RotateCcw,
   Sun,
@@ -18,7 +19,7 @@ import { LibraryLogo } from '../components/LibraryLogo';
 import { MemberCard } from '../components/MemberCard';
 import { PWAInstallButton } from '../components/PWAInstallButton';
 import { useLibraryStore } from '../hooks/useLibraryStore';
-import type { LogoPreset } from '../types/library';
+import type { LogoPreset, WhatsAppTemplates } from '../types/library';
 import {
   exportBooksCsv,
   exportBooksJson,
@@ -27,7 +28,13 @@ import {
   parseBooksImport,
   parseMembersImport,
 } from '../utils/dataTransfer';
+import { addDaysISO, formatDateID, formatRupiah, todayISO } from '../utils/dateUtils';
 import { downloadTextFile, resizeImageToDataUrl } from '../utils/storage';
+import {
+  DEFAULT_WA_TEMPLATES,
+  getActiveWaTemplates,
+  WA_PLACEHOLDERS,
+} from '../utils/whatsapp';
 
 const LOGO_PRESETS: { id: LogoPreset; label: string; Icon: typeof BookOpen }[] = [
   { id: 'open-book', label: 'Buku', Icon: BookOpen },
@@ -64,6 +71,9 @@ export function SettingsView() {
     finePerDay: String(data.settings.finePerDay),
   });
 
+  const [waTemplates, setWaTemplates] = useState<WhatsAppTemplates>(() => getActiveWaTemplates(data.settings));
+  const [waTab, setWaTab] = useState<keyof WhatsAppTemplates>('hMinus1');
+
   const [confirmClear, setConfirmClear] = useState(false);
   const logoInputRef = useRef<HTMLInputElement | null>(null);
   const backupInputRef = useRef<HTMLInputElement | null>(null);
@@ -76,17 +86,49 @@ export function SettingsView() {
       notify('Nama perpustakaan tidak boleh kosong.', 'warning');
       return;
     }
+    const parsedDueSoon = parseInt(form.dueSoonDays, 10);
+    const parsedFine = parseInt(form.finePerDay, 10);
     updateSettings({
       libraryName: form.libraryName.trim(),
       tagline: form.tagline.trim(),
       address: form.address.trim(),
       librarianName: form.librarianName.trim(),
       defaultLoanDays: Math.max(1, parseInt(form.defaultLoanDays, 10) || 7),
-      dueSoonDays: Math.max(0, parseInt(form.dueSoonDays, 10) || 2),
+      dueSoonDays: Number.isNaN(parsedDueSoon) ? 1 : Math.max(0, parsedDueSoon),
       maxBooksPerMember: Math.max(1, parseInt(form.maxBooksPerMember, 10) || 3),
       cardValidityYears: Math.max(1, parseInt(form.cardValidityYears, 10) || 3),
-      finePerDay: Math.max(0, parseInt(form.finePerDay, 10) || 0),
+      finePerDay: Number.isNaN(parsedFine) ? 1000 : Math.max(0, parsedFine),
+      waTemplates: {
+        hMinus1: waTemplates.hMinus1.trim() || DEFAULT_WA_TEMPLATES.hMinus1,
+        dueToday: waTemplates.dueToday.trim() || DEFAULT_WA_TEMPLATES.dueToday,
+        overdue: waTemplates.overdue.trim() || DEFAULT_WA_TEMPLATES.overdue,
+      },
     });
+  };
+
+  const handleSaveWaTemplatesOnly = () => {
+    updateSettings({
+      waTemplates: {
+        hMinus1: waTemplates.hMinus1.trim() || DEFAULT_WA_TEMPLATES.hMinus1,
+        dueToday: waTemplates.dueToday.trim() || DEFAULT_WA_TEMPLATES.dueToday,
+        overdue: waTemplates.overdue.trim() || DEFAULT_WA_TEMPLATES.overdue,
+      },
+    });
+  };
+
+  const handleInsertPlaceholder = (token: string) => {
+    setWaTemplates((prev) => ({
+      ...prev,
+      [waTab]: `${prev[waTab]}${prev[waTab].endsWith(' ') || prev[waTab].length === 0 ? '' : ' '}${token}`,
+    }));
+  };
+
+  const handleResetWaTemplate = () => {
+    setWaTemplates((prev) => ({
+      ...prev,
+      [waTab]: DEFAULT_WA_TEMPLATES[waTab],
+    }));
+    notify('Template pesan dikembalikan ke bawaan. Jangan lupa tekan Simpan.');
   };
 
   const handleLogoUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -189,6 +231,22 @@ export function SettingsView() {
     validUntil: `${new Date().getFullYear() + 3}-12-31`,
     active: true,
   };
+
+  const previewRate = Math.max(0, parseInt(form.finePerDay, 10) || 0);
+  const previewDueDate =
+    waTab === 'overdue'
+      ? addDaysISO(todayISO(), -3)
+      : waTab === 'dueToday'
+        ? todayISO()
+        : addDaysISO(todayISO(), 1);
+  const previewWaText = waTemplates[waTab]
+    .split('{nama}').join(previewMember.name)
+    .split('{judul}').join(data.books[0]?.title ?? 'Filosofi Teras')
+    .split('{kode_buku}').join(data.books[0]?.code ?? 'BK-0001')
+    .split('{tenggat}').join(formatDateID(previewDueDate, 'd MMMM yyyy'))
+    .split('{hari_terlambat}').join(waTab === 'overdue' ? '3' : '0')
+    .split('{denda}').join(formatRupiah(waTab === 'overdue' ? 3 * previewRate : 0))
+    .split('{perpustakaan}').join(form.libraryName.trim() || data.settings.libraryName);
 
   return (
     <div className="space-y-6 pb-8">
@@ -339,7 +397,7 @@ export function SettingsView() {
               </div>
               <div>
                 <label className="block text-xs text-[#52645F] dark:text-[#96AAA4] mb-1">
-                  Pengingat H- (hari)
+                  Pengingat H- (1 = H-1)
                 </label>
                 <input
                   type="number"
@@ -378,7 +436,7 @@ export function SettingsView() {
               </div>
               <div className="col-span-2">
                 <label className="block text-xs text-[#52645F] dark:text-[#96AAA4] mb-1">
-                  Estimasi Denda / Hari (Rp, isi 0 untuk nonaktif)
+                  Denda Keterlambatan / Buku / Hari (Rp, 0 = nonaktif)
                 </label>
                 <input
                   type="number"
@@ -390,6 +448,9 @@ export function SettingsView() {
                 />
               </div>
             </div>
+            <p className="text-[11px] text-[#879893] leading-relaxed">
+              Tarif denda dihitung per buku per hari keterlambatan. Nominal denda dikunci otomatis saat buku dikembalikan agar perubahan tarif tidak mengubah laporan bulan lalu.
+            </p>
           </div>
 
           <div className="flex justify-end pt-2">
@@ -622,6 +683,108 @@ export function SettingsView() {
           </section>
         </div>
       </div>
+
+      {/* WhatsApp Message Templates Card */}
+      <section className="rounded-2xl bg-white dark:bg-[#151D1B] border border-[#DFE5E2] dark:border-[#263330] p-5 sm:p-6 space-y-4">
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          <div className="flex items-start gap-3">
+            <div className="h-9 w-9 rounded-xl bg-[#E3EEEC] dark:bg-[#1A2E2B] text-[#2E6B62] dark:text-[#5EB0A2] flex items-center justify-center shrink-0">
+              <MessageCircle className="h-4 w-4" />
+            </div>
+            <div>
+              <h3 className="text-base font-semibold text-[#1A2623] dark:text-[#E7EFEC]">
+                Template Pesan WhatsApp
+              </h3>
+              <p className="text-xs text-[#52645F] dark:text-[#96AAA4] mt-0.5">
+                Pesan otomatis terisi saat Anda menekan Kirim WA (lewat wa.me tanpa server).
+              </p>
+            </div>
+          </div>
+
+          <div className="inline-flex items-center p-1 rounded-xl bg-[#E8EEEC] dark:bg-[#1A2422] self-start">
+            {(
+              [
+                ['hMinus1', 'H-1'],
+                ['dueToday', 'Hari Ini'],
+                ['overdue', 'Terlambat'],
+              ] as const
+            ).map(([key, label]) => (
+              <button
+                key={key}
+                type="button"
+                onClick={() => setWaTab(key)}
+                className={`min-h-[36px] px-3.5 rounded-lg text-xs font-semibold whitespace-nowrap transition-colors ${
+                  waTab === key
+                    ? 'bg-white dark:bg-[#2E6B62] text-[#1A2623] dark:text-white shadow-xs'
+                    : 'text-[#52645F] dark:text-[#96AAA4] hover:text-[#1A2623] dark:hover:text-[#E7EFEC]'
+                }`}
+              >
+                {label}
+              </button>
+            ))}
+          </div>
+        </div>
+
+        <div className="grid grid-cols-1 lg:grid-cols-2 gap-4 pt-2">
+          <div className="space-y-3">
+            <textarea
+              rows={5}
+              value={waTemplates[waTab]}
+              onChange={(e) => setWaTemplates((prev) => ({ ...prev, [waTab]: e.target.value }))}
+              className="w-full rounded-xl border border-[#DFE5E2] dark:border-[#263330] bg-[#F8FAF9] dark:bg-[#0E1413] p-3 text-sm leading-relaxed text-[#1A2623] dark:text-[#E7EFEC] focus:outline-none focus:ring-2 focus:ring-[#2E6B62]/25"
+            />
+
+            <div className="space-y-1.5">
+              <p className="text-[11px] text-[#879893]">Ketuk untuk menyisipkan data otomatis:</p>
+              <div className="flex flex-wrap gap-1.5">
+                {WA_PLACEHOLDERS.map((item) => (
+                  <button
+                    key={item.token}
+                    type="button"
+                    onClick={() => handleInsertPlaceholder(item.token)}
+                    title={item.label}
+                    className="px-2.5 py-1 rounded-lg border border-[#DFE5E2] dark:border-[#2F3F3B] bg-[#F5F7F6] dark:bg-[#1A2321] text-[11px] font-mono text-[#1A2623] dark:text-[#CFE0DC] hover:bg-[#E3EEEC] dark:hover:bg-[#1D322E] transition-colors"
+                  >
+                    {item.token}
+                  </button>
+                ))}
+              </div>
+            </div>
+          </div>
+
+          <div className="rounded-xl bg-[#F5F7F6] dark:bg-[#1A2321] border border-[#EDF1EF] dark:border-[#263330] p-4 flex flex-col justify-between gap-3">
+            <div>
+              <p className="text-[11px] font-medium text-[#52645F] dark:text-[#96AAA4]">
+                Pratinjau pesan ({waTab === 'hMinus1' ? 'H-1' : waTab === 'dueToday' ? 'Hari Ini' : 'Telat 3 hari'})
+              </p>
+              <p className="mt-2 text-sm leading-relaxed text-[#1A2623] dark:text-[#E7EFEC] whitespace-pre-wrap">
+                {previewWaText}
+              </p>
+            </div>
+            <p className="text-[11px] text-[#879893]">
+              Nomor anggota berawalan 08 otomatis diubah menjadi format 628 untuk tautan WhatsApp.
+            </p>
+          </div>
+        </div>
+
+        <div className="flex flex-wrap items-center justify-end gap-2 pt-2 border-t border-[#EDF1EF] dark:border-[#263330]">
+          <button
+            type="button"
+            onClick={handleResetWaTemplate}
+            className="min-h-[40px] rounded-xl border border-[#DFE5E2] dark:border-[#263330] px-4 text-xs font-medium text-[#52645F] dark:text-[#96AAA4] hover:bg-[#EDF1EF] dark:hover:bg-[#1D2725] inline-flex items-center gap-1.5"
+          >
+            <RotateCcw className="h-3.5 w-3.5" />
+            Kembalikan Bawaan
+          </button>
+          <button
+            type="button"
+            onClick={handleSaveWaTemplatesOnly}
+            className="min-h-[40px] rounded-xl bg-[#2E6B62] text-white dark:bg-[#5EB0A2] dark:text-[#0E1413] px-5 text-xs font-semibold hover:bg-[#24554E] dark:hover:bg-[#74C1B4] transition-colors"
+          >
+            Simpan Template
+          </button>
+        </div>
+      </section>
 
       {confirmClear && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/45 p-4 no-print">

@@ -1,5 +1,6 @@
 import { addDays, format, subDays, subMonths } from 'date-fns';
 import type { Book, LibraryData, LibrarySettings, LoanRecord, Member } from '../types/library';
+import { DEFAULT_WA_TEMPLATES } from './whatsapp';
 
 export const DEFAULT_SETTINGS: LibrarySettings = {
   libraryName: 'Perpustakaan Lestari',
@@ -9,10 +10,11 @@ export const DEFAULT_SETTINGS: LibrarySettings = {
   logoDataUrl: null,
   logoPreset: 'open-book',
   defaultLoanDays: 7,
-  dueSoonDays: 2,
+  dueSoonDays: 1,
   maxBooksPerMember: 3,
   cardValidityYears: 3,
   finePerDay: 1000,
+  waTemplates: { ...DEFAULT_WA_TEMPLATES },
   soundEnabled: true,
   notificationsEnabled: false,
 };
@@ -346,6 +348,9 @@ export function createSampleData(): LibraryData {
       returnedAt: dISO(subDays(now, 6)), // returned 1 day late
       status: 'dikembalikan',
       renewCount: 0,
+      lateDays: 1,
+      fineAmount: 1000,
+      finePaid: false,
     },
     {
       id: 'ln-cur-r3',
@@ -395,9 +400,13 @@ export function createSampleData(): LibraryData {
       memberId: 'mb-2',
       borrowedAt: dISO(subDays(subMonths(now, 1), 5)),
       dueDate: dISO(addDays(subDays(subMonths(now, 1), 5), 7)),
-      returnedAt: dISO(addDays(subDays(subMonths(now, 1), 5), 9)), // late
+      returnedAt: dISO(addDays(subDays(subMonths(now, 1), 5), 9)), // late 2 days
       status: 'dikembalikan',
       renewCount: 0,
+      lateDays: 2,
+      fineAmount: 2000,
+      finePaid: true,
+      finePaidAt: dISO(addDays(subDays(subMonths(now, 1), 5), 9)),
     },
     {
       id: 'ln-m1-3',
@@ -455,9 +464,12 @@ export function createSampleData(): LibraryData {
       memberId: 'mb-2',
       borrowedAt: dISO(subDays(subMonths(now, 1), 9)),
       dueDate: dISO(addDays(subDays(subMonths(now, 1), 9), 7)),
-      returnedAt: dISO(addDays(subDays(subMonths(now, 1), 9), 8)),
+      returnedAt: dISO(addDays(subDays(subMonths(now, 1), 9), 8)), // late 1 day
       status: 'dikembalikan',
       renewCount: 0,
+      lateDays: 1,
+      fineAmount: 1000,
+      finePaid: false,
     },
 
     // Historical loans - 2 months ago
@@ -487,9 +499,13 @@ export function createSampleData(): LibraryData {
       memberId: 'mb-5',
       borrowedAt: dISO(subDays(subMonths(now, 2), 9)),
       dueDate: dISO(addDays(subDays(subMonths(now, 2), 9), 7)),
-      returnedAt: dISO(addDays(subDays(subMonths(now, 2), 9), 10)),
+      returnedAt: dISO(addDays(subDays(subMonths(now, 2), 9), 10)), // late 3 days
       status: 'dikembalikan',
       renewCount: 0,
+      lateDays: 3,
+      fineAmount: 3000,
+      finePaid: true,
+      finePaidAt: dISO(addDays(subDays(subMonths(now, 2), 9), 10)),
     },
     {
       id: 'ln-m2-4',
@@ -539,9 +555,13 @@ export function createSampleData(): LibraryData {
       memberId: 'mb-3',
       borrowedAt: dISO(subDays(subMonths(now, 3), 4)),
       dueDate: dISO(addDays(subDays(subMonths(now, 3), 4), 7)),
-      returnedAt: dISO(addDays(subDays(subMonths(now, 3), 4), 8)),
+      returnedAt: dISO(addDays(subDays(subMonths(now, 3), 4), 8)), // late 1 day
       status: 'dikembalikan',
       renewCount: 0,
+      lateDays: 1,
+      fineAmount: 1000,
+      finePaid: true,
+      finePaidAt: dISO(addDays(subDays(subMonths(now, 3), 4), 8)),
     },
     {
       id: 'ln-m3-3',

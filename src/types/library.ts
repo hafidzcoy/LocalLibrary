@@ -33,6 +33,14 @@ export interface Member {
   active: boolean;
 }
 
+export type WhatsAppReminderKind = 'h_minus_1' | 'due_today' | 'overdue';
+
+export interface WhatsAppTemplates {
+  hMinus1: string;
+  dueToday: string;
+  overdue: string;
+}
+
 export interface LoanRecord {
   id: string;
   bookId: string;
@@ -43,6 +51,14 @@ export interface LoanRecord {
   status: LoanStatus;
   renewCount: number;
   notes?: string;
+  // Locked fine & payment tracking
+  lateDays?: number;
+  fineAmount?: number;
+  finePaid?: boolean;
+  finePaidAt?: string;
+  // Last WhatsApp reminder tap metadata
+  lastWaSentAt?: string;
+  lastWaKind?: WhatsAppReminderKind;
 }
 
 export interface LibrarySettings {
@@ -53,10 +69,11 @@ export interface LibrarySettings {
   logoDataUrl: string | null; // Custom uploaded image (base64 resized PNG/JPEG)
   logoPreset: LogoPreset;
   defaultLoanDays: number;
-  dueSoonDays: number; // Days before due date to trigger reminder notification
+  dueSoonDays: number; // Days before due date to trigger reminder notification (default 1 = H-1)
   maxBooksPerMember: number;
   cardValidityYears: number;
-  finePerDay: number; // Optional late fee estimate in Rupiah (0 to hide)
+  finePerDay: number; // Late fee per book per day in Rupiah (0 to disable)
+  waTemplates?: WhatsAppTemplates;
   soundEnabled: boolean;
   notificationsEnabled: boolean;
 }

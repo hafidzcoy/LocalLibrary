@@ -3,6 +3,7 @@ import { Directory, Encoding, Filesystem } from '@capacitor/filesystem';
 import { Share } from '@capacitor/share';
 import type { Book, LibraryData, Member } from '../types/library';
 import { createSampleData, DEFAULT_SETTINGS } from './seedData';
+import { DEFAULT_WA_TEMPLATES } from './whatsapp';
 
 const STORAGE_KEY = 'pustakaloka_data_v1';
 const THEME_KEY = 'pustakaloka_theme';
@@ -26,7 +27,14 @@ export function loadLibraryData(): LibraryData {
       books: parsed.books,
       members: parsed.members,
       loans: parsed.loans,
-      settings: { ...DEFAULT_SETTINGS, ...(parsed.settings ?? {}) },
+      settings: {
+        ...DEFAULT_SETTINGS,
+        ...(parsed.settings ?? {}),
+        waTemplates: {
+          ...DEFAULT_WA_TEMPLATES,
+          ...(parsed.settings?.waTemplates ?? {}),
+        },
+      },
       dismissedAlertKeys: Array.isArray(parsed.dismissedAlertKeys) ? parsed.dismissedAlertKeys : [],
       updatedAt: parsed.updatedAt ?? new Date().toISOString(),
     };

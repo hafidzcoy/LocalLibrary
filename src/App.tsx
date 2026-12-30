@@ -15,7 +15,9 @@ import { LibraryLogo } from './components/LibraryLogo';
 import { NotificationDrawer } from './components/NotificationDrawer';
 import { OfflineBanner } from './components/OfflineBanner';
 import { PWAInstallButton } from './components/PWAInstallButton';
+import { ReturnFineModal } from './components/ReturnFineModal';
 import { SplashScreen } from './components/SplashScreen';
+import { WhatsAppPreviewModal } from './components/WhatsAppPreviewModal';
 import { LibraryProvider, useLibraryStore } from './hooks/useLibraryStore';
 import type { TabId } from './types/library';
 import { BooksView } from './views/BooksView';
@@ -244,6 +246,10 @@ function AppShell() {
 
       {/* Notification Slide-over Drawer */}
       <NotificationDrawer open={notifOpen} onClose={() => setNotifOpen(false)} />
+
+      {/* Overdue Return Fine Confirmation & WhatsApp Preview Modals */}
+      <ReturnFineModal />
+      <WhatsAppPreviewModal />
 
       {/* Subtle Floating Toast */}
       {toast && (
