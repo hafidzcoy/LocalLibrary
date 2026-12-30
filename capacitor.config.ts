@@ -13,6 +13,14 @@ const config: CapacitorConfig = {
     captureInput: true,
     webContentsDebuggingEnabled: false,
   },
+  plugins: {
+    SystemBars: {
+      insetsHandling: 'native',
+      initialViewportFitValueHint: 'cover',
+      style: 'DEFAULT',
+      hidden: false,
+    },
+  },
 };
 
 export default config;

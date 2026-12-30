@@ -21,7 +21,7 @@ export function NotificationDrawer({ open, onClose }: NotificationDrawerProps) {
   return (
     <div className="fixed inset-0 z-50 flex justify-end bg-black/40 backdrop-blur-[2px] no-print" onClick={onClose}>
       <div
-        className="w-full max-w-md h-full bg-white dark:bg-[#151D1B] border-l border-[#DFE5E2] dark:border-[#263330] flex flex-col"
+        className="w-full max-w-md h-full bg-white dark:bg-[#151D1B] border-l border-[#DFE5E2] dark:border-[#263330] flex flex-col pt-safe pb-safe"
         onClick={(e) => e.stopPropagation()}
       >
         <div className="px-5 py-4 border-b border-[#DFE5E2] dark:border-[#263330] flex items-center justify-between gap-3">

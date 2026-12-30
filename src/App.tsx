@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useCallback, useState } from 'react';
 import {
   BarChart3,
   Bell,
@@ -15,6 +15,7 @@ import { LibraryLogo } from './components/LibraryLogo';
 import { NotificationDrawer } from './components/NotificationDrawer';
 import { OfflineBanner } from './components/OfflineBanner';
 import { PWAInstallButton } from './components/PWAInstallButton';
+import { SplashScreen } from './components/SplashScreen';
 import { LibraryProvider, useLibraryStore } from './hooks/useLibraryStore';
 import type { TabId } from './types/library';
 import { BooksView } from './views/BooksView';
@@ -43,9 +44,14 @@ const PAGE_TITLES: Record<TabId, string> = {
 
 function AppShell() {
   const { data, theme, toggleTheme, activeAlerts, toast, clearToast } = useLibraryStore();
+  const [showSplash, setShowSplash] = useState(true);
   const [activeTab, setActiveTab] = useState<TabId>('beranda');
   const [scanMode, setScanMode] = useState<'pinjam' | 'kembali'>('pinjam');
   const [notifOpen, setNotifOpen] = useState(false);
+
+  const handleSplashFinish = useCallback(() => {
+    setShowSplash(false);
+  }, []);
 
   const openScanMode = (mode: 'pinjam' | 'kembali') => {
     setScanMode(mode);
@@ -54,8 +60,10 @@ function AppShell() {
 
   return (
     <div className="min-h-screen bg-[#F5F7F6] dark:bg-[#0E1413] text-[#1A2623] dark:text-[#E7EFEC] flex flex-col lg:flex-row">
+      {showSplash && <SplashScreen settings={data.settings} onFinish={handleSplashFinish} />}
+
       {/* Desktop Left Sidebar */}
-      <aside className="hidden lg:flex lg:flex-col lg:w-64 lg:shrink-0 lg:sticky lg:top-0 lg:h-screen bg-white dark:bg-[#131B19] border-r border-[#DFE5E2] dark:border-[#24302D] no-print">
+      <aside className="hidden lg:flex lg:flex-col lg:w-64 lg:shrink-0 lg:sticky lg:top-0 lg:h-screen bg-white dark:bg-[#131B19] border-r border-[#DFE5E2] dark:border-[#24302D] pt-safe no-print">
         <div className="px-5 h-16 border-b border-[#EDF1EF] dark:border-[#24302D] flex items-center gap-3">
           <LibraryLogo
             logoDataUrl={data.settings.logoDataUrl}
@@ -114,67 +122,69 @@ function AppShell() {
 
       {/* Main Content Area */}
       <div className="flex-1 min-w-0 flex flex-col">
-        <OfflineBanner />
-
-        {/* Compact Top Bar (<= 52px mobile, 64px desktop) */}
-        <header className="sticky top-0 z-30 h-[52px] lg:h-16 bg-white/90 dark:bg-[#131B19]/90 backdrop-blur-md border-b border-[#DFE5E2] dark:border-[#24302D] px-4 lg:px-8 flex items-center justify-between gap-4 no-print">
-          <div className="flex items-center gap-2.5 min-w-0">
-            <div className="lg:hidden shrink-0">
-              <LibraryLogo
-                logoDataUrl={data.settings.logoDataUrl}
-                logoPreset={data.settings.logoPreset}
-                size="sm"
-                alt={data.settings.libraryName}
-              />
+        {/* Top App Bar with Android/iOS Safe-Area Inset */}
+        <header className="sticky top-0 z-30 bg-white/95 dark:bg-[#131B19]/95 backdrop-blur-md border-b border-[#DFE5E2] dark:border-[#24302D] pt-safe no-print">
+          <div className="h-[56px] lg:h-16 px-4 lg:px-8 flex items-center justify-between gap-4">
+            <div className="flex items-center gap-2.5 min-w-0">
+              <div className="lg:hidden shrink-0">
+                <LibraryLogo
+                  logoDataUrl={data.settings.logoDataUrl}
+                  logoPreset={data.settings.logoPreset}
+                  size="sm"
+                  alt={data.settings.libraryName}
+                />
+              </div>
+              <h1 className="font-display text-base lg:text-lg font-semibold text-[#1A2623] dark:text-[#E7EFEC] truncate">
+                <span className="lg:hidden">{activeTab === 'beranda' ? data.settings.libraryName : PAGE_TITLES[activeTab]}</span>
+                <span className="hidden lg:inline">{PAGE_TITLES[activeTab]}</span>
+              </h1>
             </div>
-            <h1 className="font-display text-base lg:text-lg font-semibold text-[#1A2623] dark:text-[#E7EFEC] truncate">
-              <span className="lg:hidden">{activeTab === 'beranda' ? data.settings.libraryName : PAGE_TITLES[activeTab]}</span>
-              <span className="hidden lg:inline">{PAGE_TITLES[activeTab]}</span>
-            </h1>
-          </div>
 
-          <div className="flex items-center gap-1 shrink-0">
-            <button
-              type="button"
-              onClick={toggleTheme}
-              title={theme === 'dark' ? 'Beralih ke mode terang' : 'Beralih ke mode gelap'}
-              aria-label="Ubah tema warna"
-              className="h-10 w-10 rounded-xl flex items-center justify-center text-[#52645F] dark:text-[#96AAA4] hover:bg-[#EDF1EF] dark:hover:bg-[#1D2725] transition-colors"
-            >
-              {theme === 'dark' ? <Sun className="h-[18px] w-[18px]" /> : <Moon className="h-[18px] w-[18px]" />}
-            </button>
+            <div className="flex items-center gap-1 shrink-0">
+              <button
+                type="button"
+                onClick={toggleTheme}
+                title={theme === 'dark' ? 'Beralih ke mode terang' : 'Beralih ke mode gelap'}
+                aria-label="Ubah tema warna"
+                className="h-10 w-10 rounded-xl flex items-center justify-center text-[#52645F] dark:text-[#96AAA4] hover:bg-[#EDF1EF] dark:hover:bg-[#1D2725] transition-colors"
+              >
+                {theme === 'dark' ? <Sun className="h-[18px] w-[18px]" /> : <Moon className="h-[18px] w-[18px]" />}
+              </button>
 
-            <button
-              type="button"
-              onClick={() => setNotifOpen(true)}
-              aria-label="Buka notifikasi tenggat"
-              className="relative h-10 w-10 rounded-xl flex items-center justify-center text-[#52645F] dark:text-[#96AAA4] hover:bg-[#EDF1EF] dark:hover:bg-[#1D2725] transition-colors"
-            >
-              <Bell className="h-[18px] w-[18px]" />
-              {activeAlerts.length > 0 && (
-                <span className="absolute right-1.5 top-1.5 min-w-[16px] h-4 px-1 rounded-full bg-[#A6423D] text-white text-[10px] font-semibold flex items-center justify-center tabular-nums">
-                  {activeAlerts.length > 9 ? '9+' : activeAlerts.length}
-                </span>
-              )}
-            </button>
+              <button
+                type="button"
+                onClick={() => setNotifOpen(true)}
+                aria-label="Buka notifikasi tenggat"
+                className="relative h-10 w-10 rounded-xl flex items-center justify-center text-[#52645F] dark:text-[#96AAA4] hover:bg-[#EDF1EF] dark:hover:bg-[#1D2725] transition-colors"
+              >
+                <Bell className="h-[18px] w-[18px]" />
+                {activeAlerts.length > 0 && (
+                  <span className="absolute right-1.5 top-1.5 min-w-[16px] h-4 px-1 rounded-full bg-[#A6423D] text-white text-[10px] font-semibold flex items-center justify-center tabular-nums">
+                    {activeAlerts.length > 9 ? '9+' : activeAlerts.length}
+                  </span>
+                )}
+              </button>
 
-            <button
-              type="button"
-              onClick={() => setActiveTab('pengaturan')}
-              aria-label="Buka pengaturan"
-              className={`lg:hidden h-10 w-10 rounded-xl flex items-center justify-center transition-colors ${
-                activeTab === 'pengaturan'
-                  ? 'bg-[#E3EEEC] dark:bg-[#1B2F2B] text-[#2E6B62] dark:text-[#5EB0A2]'
-                  : 'text-[#52645F] dark:text-[#96AAA4] hover:bg-[#EDF1EF] dark:hover:bg-[#1D2725]'
-              }`}
-            >
-              <Settings className="h-[18px] w-[18px]" />
-            </button>
+              <button
+                type="button"
+                onClick={() => setActiveTab('pengaturan')}
+                aria-label="Buka pengaturan"
+                className={`lg:hidden h-10 w-10 rounded-xl flex items-center justify-center transition-colors ${
+                  activeTab === 'pengaturan'
+                    ? 'bg-[#E3EEEC] dark:bg-[#1B2F2B] text-[#2E6B62] dark:text-[#5EB0A2]'
+                    : 'text-[#52645F] dark:text-[#96AAA4] hover:bg-[#EDF1EF] dark:hover:bg-[#1D2725]'
+                }`}
+              >
+                <Settings className="h-[18px] w-[18px]" />
+              </button>
+            </div>
           </div>
         </header>
 
+        <OfflineBanner />
+
         {/* Main Scroll Area */}
-        <main className="flex-1 w-full max-w-6xl mx-auto px-4 lg:px-8 pt-5 pb-24 lg:pb-8">
+        <main className="flex-1 w-full max-w-6xl mx-auto px-4 lg:px-8 pt-5 pb-28 lg:pb-8">
           {activeTab === 'beranda' && (
             <DashboardView
               onNavigate={setActiveTab}
@@ -190,7 +200,7 @@ function AppShell() {
         </main>
       </div>
 
-      {/* Mobile Bottom Tab Bar (60px height — keeps combined sticky bars <= 112px / <15% viewport height) */}
+      {/* Mobile Bottom Tab Bar with Safe-Area Bottom Padding */}
       <nav
         aria-label="Navigasi utama"
         className="lg:hidden fixed bottom-0 left-0 right-0 z-40 bg-white/95 dark:bg-[#131B19]/95 backdrop-blur-md border-t border-[#DFE5E2] dark:border-[#24302D] pb-safe no-print"
@@ -237,7 +247,7 @@ function AppShell() {
 
       {/* Subtle Floating Toast */}
       {toast && (
-        <div className="fixed bottom-20 lg:bottom-6 left-1/2 -translate-x-1/2 z-50 w-[calc(100%-2rem)] max-w-sm no-print">
+        <div className="fixed bottom-24 lg:bottom-6 left-1/2 -translate-x-1/2 z-50 w-[calc(100%-2rem)] max-w-sm no-print">
           <div
             className={`rounded-2xl px-4 py-3 text-sm font-medium shadow-lg flex items-center justify-between gap-3 border ${
               toast.tone === 'error'
