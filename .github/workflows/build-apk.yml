@@ -33,7 +33,8 @@ jobs:
 
 
       - name: Build web application
-        run: npm run build
+        run: npx vite build
+
 
       - name: Add Android platform (if missing) and sync Capacitor
         run: |
