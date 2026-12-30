@@ -81,7 +81,7 @@ export function ReportsView() {
     });
   }, [monthlyLoans, statusFilter]);
 
-  const handleExportCSV = () => {
+  const handleExportCSV = async () => {
     const headers = ['Tanggal Pinjam', 'Tenggat', 'Tanggal Kembali', 'Kode Buku', 'Judul Buku', 'ID Anggota', 'Nama Anggota', 'Status', 'Keterlambatan (hari)'];
     const rows = monthlyLoans.map((l) => {
       const book = bookMap.get(l.bookId);
@@ -104,8 +104,12 @@ export function ReportsView() {
     });
     const csv = '\uFEFF' + [headers.join(','), ...rows].join('\n');
     const filename = `laporan-peminjaman-${selectedYear}-${String(selectedMonth + 1).padStart(2, '0')}.csv`;
-    downloadTextFile(filename, csv, 'text/csv;charset=utf-8;');
-    notify('Laporan CSV berhasil diunduh.');
+    const ok = await downloadTextFile(filename, csv, 'text/csv;charset=utf-8;');
+    if (ok) {
+      notify('Laporan CSV berhasil diekspor.');
+    } else {
+      notify('Gagal menyimpan laporan CSV.', 'error');
+    }
   };
 
   return (

@@ -1,0 +1,110 @@
+name: Build Android APK
+
+on:
+  push:
+    branches:
+      - main
+      - master
+  workflow_dispatch:
+
+jobs:
+  build-android-apk:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 24
+        uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+
+      - name: Setup Java 21
+        uses: actions/setup-java@v4
+        with:
+          distribution: 'temurin'
+          java-version: '21'
+
+      - name: Setup Android SDK
+        uses: android-actions/setup-android@v3
+
+      - name: Install Node dependencies
+        run: |
+          if [ -f package-lock.json ]; then
+            npm ci
+          else
+            npm install
+          fi
+
+      - name: Build web application
+        run: npm run build
+
+      - name: Add Android platform (if missing) and sync Capacitor
+        run: |
+          if [ ! -d "android" ]; then
+            npx cap add android
+          fi
+          npx cap sync android
+
+      - name: Configure Android permissions in AndroidManifest.xml
+        run: |
+          python3 - <<'PY'
+          from pathlib import Path
+          import xml.etree.ElementTree as ET
+
+          manifest_path = Path("android/app/src/main/AndroidManifest.xml")
+          if not manifest_path.exists():
+              raise FileNotFoundError(f"Missing {manifest_path}")
+
+          ANDROID_NS = "http://schemas.android.com/apk/res/android"
+          ET.register_namespace("android", ANDROID_NS)
+
+          tree = ET.parse(manifest_path)
+          root = tree.getroot()
+
+          def has_permission(tag, name_value):
+              for el in root.findall(tag):
+                  if el.attrib.get(f"{{{ANDROID_NS}}}name") == name_value:
+                      return True
+              return False
+
+          permissions = [
+              ("uses-permission", {"name": "android.permission.CAMERA"}),
+              ("uses-feature", {"name": "android.hardware.camera", "required": "false"}),
+              ("uses-feature", {"name": "android.hardware.camera.autofocus", "required": "false"}),
+              ("uses-permission", {"name": "android.permission.READ_EXTERNAL_STORAGE", "maxSdkVersion": "32"}),
+              ("uses-permission", {"name": "android.permission.WRITE_EXTERNAL_STORAGE", "maxSdkVersion": "29"}),
+          ]
+
+          for tag, attrs in permissions:
+              if not has_permission(tag, attrs["name"]):
+                  el = ET.Element(tag)
+                  for k, v in attrs.items():
+                      el.attrib[f"{{{ANDROID_NS}}}{k}"] = v
+                  root.append(el)
+
+          # Enable requestLegacyExternalStorage on Android 10 compatibility
+          app_el = root.find("application")
+          if app_el is not None:
+              app_el.attrib.setdefault(f"{{{ANDROID_NS}}}requestLegacyExternalStorage", "true")
+
+          tree.write(manifest_path, encoding="utf-8", xml_declaration=True)
+          print("Updated AndroidManifest.xml permissions successfully.")
+          PY
+
+      - name: Ensure Android Gradle Wrapper is executable and build debug APK
+        working-directory: android
+        run: |
+          chmod +x gradlew
+          ./gradlew assembleDebug --no-daemon
+
+      - name: Upload app-debug.apk artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: PustakaLoka-debug-apk
+          path: android/app/build/outputs/apk/debug/app-debug.apk
+          if-no-files-found: error
+          retention-days: 30

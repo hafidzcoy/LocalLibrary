@@ -1,3 +1,6 @@
+import { Capacitor } from '@capacitor/core';
+import { Directory, Encoding, Filesystem } from '@capacitor/filesystem';
+import { Share } from '@capacitor/share';
 import type { Book, LibraryData, Member } from '../types/library';
 import { createSampleData, DEFAULT_SETTINGS } from './seedData';
 
@@ -129,7 +132,39 @@ export function resizeImageToDataUrl(file: File, maxSize = 256): Promise<string>
   });
 }
 
-export function downloadTextFile(filename: string, content: string, mimeType: string): void {
+export async function downloadTextFile(filename: string, content: string, mimeType: string): Promise<boolean> {
+  if (Capacitor.isNativePlatform()) {
+    try {
+      const saved = await Filesystem.writeFile({
+        path: filename,
+        data: content,
+        directory: Directory.Cache,
+        encoding: Encoding.UTF8,
+      });
+
+      await Share.share({
+        title: filename,
+        url: saved.uri,
+        dialogTitle: `Simpan atau bagikan ${filename}`,
+      });
+      return true;
+    } catch (err) {
+      // Fallback: save directly into app Documents folder if share sheet is dismissed/unavailable
+      try {
+        await Filesystem.writeFile({
+          path: filename,
+          data: content,
+          directory: Directory.Documents,
+          encoding: Encoding.UTF8,
+        });
+        return true;
+      } catch (fallbackErr) {
+        console.error('Gagal menyimpan file di Android:', err, fallbackErr);
+        return false;
+      }
+    }
+  }
+
   const blob = new Blob([content], { type: mimeType });
   const url = URL.createObjectURL(blob);
   const link = document.createElement('a');
@@ -139,4 +174,5 @@ export function downloadTextFile(filename: string, content: string, mimeType: st
   link.click();
   document.body.removeChild(link);
   URL.revokeObjectURL(url);
+  return true;
 }

@@ -105,6 +105,34 @@ PustakaLoka intentionally runs without a backend server or external database:
 
 ---
 
+## Android APK Build (Capacitor + GitHub Actions)
+
+This repository is preconfigured with **Capacitor** (`capacitor.config.ts`) and an automated **GitHub Actions** workflow (`.github/workflows/build-apk.yml`):
+
+- **App ID**: `com.pustakaloka.app`
+- **App Name**: `PustakaLoka`
+- **Web Output Directory**: `dist`
+- **Camera & Export Support**: Uses `androidScheme: 'https'` for WebView camera access, injects `android.permission.CAMERA` (plus optional legacy storage permissions) into `AndroidManifest.xml`, and exports CSV/JSON via `@capacitor/filesystem` + `@capacitor/share` when running natively.
+
+### Automated Build on GitHub
+
+Push your code to `main` or `master` (or trigger **Actions → Build Android APK → Run workflow** manually). GitHub Actions will:
+
+1. Build the web app (`npm run build`) with Node.js 24.
+2. Add and sync the Android project via Capacitor (`npx cap add android && npx cap sync android`).
+3. Patch `AndroidManifest.xml` with camera and storage permissions.
+4. Compile `app-debug.apk` with Java 21 (`./gradlew assembleDebug`).
+5. Upload **`PustakaLoka-debug-apk`** under workflow **Artifacts**.
+
+### Local Capacitor Commands
+
+```bash
+npm run cap:sync     # Build web app and sync to android/
+npm run cap:android  # Open android/ project in Android Studio
+```
+
+---
+
 ## License
 
 This project is open for personal and educational use. Feel free to add your preferred license file (such as MIT) before publishing your repository.

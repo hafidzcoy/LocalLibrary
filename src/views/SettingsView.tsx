@@ -94,11 +94,15 @@ export function SettingsView() {
     }
   };
 
-  const handleExportBackup = () => {
+  const handleExportBackup = async () => {
     const json = JSON.stringify(data, null, 2);
     const stamp = new Date().toISOString().slice(0, 10);
-    downloadTextFile(`cadangan-perpustakaan-${stamp}.json`, json, 'application/json');
-    notify('File cadangan JSON berhasil diunduh.');
+    const ok = await downloadTextFile(`cadangan-perpustakaan-${stamp}.json`, json, 'application/json');
+    if (ok) {
+      notify('File cadangan JSON berhasil diekspor.');
+    } else {
+      notify('Gagal menyimpan file cadangan JSON.', 'error');
+    }
   };
 
   const handleImportBackup = async (e: React.ChangeEvent<HTMLInputElement>) => {
