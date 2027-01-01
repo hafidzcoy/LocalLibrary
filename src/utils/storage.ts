@@ -190,7 +190,8 @@ export async function saveBinaryBase64File(
   base64Data: string,
   mimeType = 'application/pdf'
 ): Promise<boolean> {
-  const cleanBase64 = base64Data.includes(',') ? base64Data.split(',')[1] : base64Data;
+  const commaIdx = base64Data.indexOf(',');
+  const cleanBase64 = commaIdx >= 0 ? base64Data.slice(commaIdx + 1) : base64Data;
 
   if (Capacitor.isNativePlatform()) {
     try {

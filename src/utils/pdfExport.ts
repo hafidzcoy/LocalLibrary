@@ -8,6 +8,7 @@ import { saveBinaryBase64File } from './storage';
 const SAGE_RGB: [number, number, number] = [46, 107, 98]; // #2E6B62
 const SAGE_SOFT_RGB: [number, number, number] = [227, 238, 236]; // #E3EEEC
 const INK_RGB: [number, number, number] = [26, 38, 35]; // #1A2623
+const DARK_CODE_RGB: [number, number, number] = [20, 34, 32]; // #142220
 const MUTED_RGB: [number, number, number] = [82, 100, 95]; // #52645F
 const LIGHT_MUTED_RGB: [number, number, number] = [135, 152, 147]; // #879893
 const BORDER_RGB: [number, number, number] = [207, 217, 213]; // #CFD9D5
@@ -35,44 +36,130 @@ function getInitials(name: string): string {
   return res || 'AG';
 }
 
-function renderBarcodePng(value: string): string | null {
-  try {
-    const canvas = document.createElement('canvas');
-    JsBarcode(canvas, value, {
-      format: 'CODE128',
-      height: 54,
-      width: 2.6,
-      displayValue: false,
-      margin: 4,
-      lineColor: '#142220',
-      background: '#FAFCFB',
-    });
-    return canvas.toDataURL('image/png');
-  } catch {
-    return null;
-  }
-}
-
-async function renderQrPng(value: string): Promise<string | null> {
-  try {
-    return await QRCode.toDataURL(value, {
-      width: 240,
-      margin: 1,
-      color: {
-        dark: '#142220',
-        light: '#FFFFFF',
-      },
-    });
-  } catch {
-    return null;
-  }
-}
-
 function detectImageFormat(dataUrl: string): 'PNG' | 'JPEG' {
   if (dataUrl.startsWith('data:image/jpeg') || dataUrl.startsWith('data:image/jpg')) {
     return 'JPEG';
   }
   return 'PNG';
+}
+
+/**
+ * Draws a crisp, pure-vector QR code directly in jsPDF (no canvas, no PNG, near-zero RAM).
+ * Adjacent horizontal dark modules are merged into single rect calls to minimize PDF size.
+ */
+function drawVectorQrCode(doc: jsPDF, value: string, x: number, y: number, size: number): boolean {
+  const cleanValue = value.trim();
+  if (!cleanValue) return false;
+  try {
+    const qr = QRCode.create(cleanValue, { errorCorrectionLevel: 'M' });
+    const count = qr.modules.size;
+    if (!count) return false;
+
+    const quietModules = 1;
+    const totalModules = count + quietModules * 2;
+    const modSize = size / totalModules;
+
+    // White quiet zone background
+    doc.setFillColor(255, 255, 255);
+    doc.rect(x, y, size, size, 'F');
+
+    doc.setFillColor(...DARK_CODE_RGB);
+    for (let row = 0; row < count; row++) {
+      let col = 0;
+      while (col < count) {
+        if (qr.modules.get(row, col)) {
+          const startCol = col;
+          while (col < count && qr.modules.get(row, col)) {
+            col++;
+          }
+          const runLen = col - startCol;
+          doc.rect(
+            x + (startCol + quietModules) * modSize,
+            y + (row + quietModules) * modSize,
+            runLen * modSize + 0.01,
+            modSize + 0.01,
+            'F'
+          );
+        } else {
+          col++;
+        }
+      }
+    }
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+interface JsBarcodeEncoded {
+  encodings?: Array<{ data?: string; text?: string }>;
+}
+
+/**
+ * Draws a crisp, pure-vector Code128 barcode directly in jsPDF using JsBarcode's
+ * DOM-free binary encoder (no canvas, no PNG, near-zero RAM, infinitely sharp print).
+ */
+function drawVectorBarcode(
+  doc: jsPDF,
+  value: string,
+  x: number,
+  y: number,
+  width: number,
+  height: number,
+  options?: { showValue?: boolean; fontSize?: number; background?: [number, number, number] }
+): boolean {
+  const cleanValue = value.trim();
+  if (!cleanValue) return false;
+
+  try {
+    const holder: JsBarcodeEncoded = {};
+    JsBarcode(holder as unknown as object, cleanValue, { format: 'CODE128' });
+    const bits = holder.encodings?.[0]?.data;
+    if (!bits || bits.length === 0) return false;
+
+    const showValue = options?.showValue ?? false;
+    const fontSize = options?.fontSize ?? 6.2;
+    const textAreaH = showValue ? Math.max(3.2, fontSize * 0.56) : 0;
+    const barsH = Math.max(2, height - textAreaH);
+
+    if (options?.background) {
+      doc.setFillColor(...options.background);
+      doc.rect(x, y, width, height, 'F');
+    }
+
+    const quietModules = 4;
+    const totalModules = bits.length + quietModules * 2;
+    const modW = width / totalModules;
+
+    doc.setFillColor(...DARK_CODE_RGB);
+    let i = 0;
+    while (i < bits.length) {
+      if (bits[i] === '1') {
+        const start = i;
+        while (i < bits.length && bits[i] === '1') i++;
+        const runLen = i - start;
+        doc.rect(x + (start + quietModules) * modW, y, runLen * modW + 0.008, barsH, 'F');
+      } else {
+        i++;
+      }
+    }
+
+    if (showValue) {
+      doc.setFont('courier', 'bold');
+      doc.setFontSize(fontSize);
+      doc.setTextColor(...DARK_CODE_RGB);
+      doc.text(cleanValue, x + width / 2, y + height - 0.5, { align: 'center' });
+    }
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+function yieldFrame(): Promise<void> {
+  return new Promise((resolve) => {
+    window.setTimeout(resolve, 0);
+  });
 }
 
 function drawLibraryEmblem(doc: jsPDF, x: number, y: number, size: number, inverted = true): void {
@@ -115,9 +202,7 @@ function drawSingleMemberCard(
   member: Member,
   settings: LibrarySettings,
   x: number,
-  y: number,
-  qrPng: string | null,
-  barcodePng: string | null
+  y: number
 ): void {
   const cardW = 85.6;
   const cardH = 54.0;
@@ -145,7 +230,7 @@ function drawSingleMemberCard(
   doc.setLineWidth(0.25);
   doc.line(x, y + cardH - footerH, x + cardW, y + cardH - footerH);
 
-  // Header Logo
+  // Header Logo (alias ensures logo bytes are embedded only ONCE across all cards)
   const logoSize = 7.4;
   const logoX = x + 3.6;
   const logoY = y + (headerH - logoSize) / 2;
@@ -153,7 +238,16 @@ function drawSingleMemberCard(
     try {
       doc.setFillColor(255, 255, 255);
       doc.roundedRect(logoX, logoY, logoSize, logoSize, 1.4, 1.4, 'F');
-      doc.addImage(settings.logoDataUrl, detectImageFormat(settings.logoDataUrl), logoX + 0.3, logoY + 0.3, logoSize - 0.6, logoSize - 0.6);
+      doc.addImage(
+        settings.logoDataUrl,
+        detectImageFormat(settings.logoDataUrl),
+        logoX + 0.3,
+        logoY + 0.3,
+        logoSize - 0.6,
+        logoSize - 0.6,
+        'pustakaloka-logo',
+        'FAST'
+      );
     } catch {
       drawLibraryEmblem(doc, logoX, logoY, logoSize, true);
     }
@@ -211,19 +305,18 @@ function drawSingleMemberCard(
   doc.setFontSize(6.8);
   doc.text(truncateText(doc, member.memberCode, maxTextW), textX, midCenterY + 5.6);
 
-  // Middle QR Code box
+  // Middle Pure-Vector QR Code box
   doc.setFillColor(255, 255, 255);
   doc.setDrawColor(230, 236, 233);
   doc.setLineWidth(0.25);
   doc.roundedRect(qrX, qrY, qrBoxSize, qrBoxSize, 1.5, 1.5, 'FD');
-  if (qrPng) {
-    doc.addImage(qrPng, 'PNG', qrX + 1.0, qrY + 1.0, qrBoxSize - 2.0, qrBoxSize - 2.0);
-  }
+  drawVectorQrCode(doc, member.memberCode, qrX + 0.8, qrY + 0.8, qrBoxSize - 1.6);
 
-  // Bottom Scannable Code128 Barcode
-  if (barcodePng) {
-    doc.addImage(barcodePng, 'PNG', x + 9.5, y + cardH - footerH + 1.2, cardW - 19.0, 9.2);
-  } else {
+  // Bottom Scannable Pure-Vector Code128 Barcode
+  const drawn = drawVectorBarcode(doc, member.memberCode, x + 8.5, y + cardH - footerH + 1.3, cardW - 17.0, 9.0, {
+    showValue: false,
+  });
+  if (!drawn) {
     doc.setFont('courier', 'normal');
     doc.setFontSize(8);
     doc.setTextColor(...INK_RGB);
@@ -255,7 +348,7 @@ export async function exportMemberCardsPdf(
 ): Promise<boolean> {
   if (members.length === 0) return false;
 
-  const doc = new jsPDF({ orientation: 'portrait', unit: 'mm', format: 'a4' });
+  const doc = new jsPDF({ orientation: 'portrait', unit: 'mm', format: 'a4', compress: true });
   const pageW = 210;
   const cardW = 85.6;
   const cardH = 54.0;
@@ -288,18 +381,10 @@ export async function exportMemberCardsPdf(
     doc.text(`Dicetak ${formatDateID(new Date().toISOString().slice(0, 10))}`, 15, 287);
   };
 
-  // Pre-generate QR + Barcode PNGs in parallel
-  const renderedCodes = await Promise.all(
-    members.map(async (m) => ({
-      qr: await renderQrPng(m.memberCode),
-      barcode: renderBarcodePng(m.memberCode),
-    }))
-  );
-
   if (members.length === 1) {
     drawPageHeader(1, 1);
     const centerX = (pageW - cardW) / 2;
-    drawSingleMemberCard(doc, members[0], settings, centerX, startY + 8, renderedCodes[0].qr, renderedCodes[0].barcode);
+    drawSingleMemberCard(doc, members[0], settings, centerX, startY + 8);
 
     const filename = `kartu-anggota-${slugify(members[0].memberCode)}.pdf`;
     const base64 = doc.output('datauristring');
@@ -317,14 +402,17 @@ export async function exportMemberCardsPdf(
     const pageIdx = Math.floor(i / perPage);
     const posInPage = i % perPage;
     if (posInPage === 0) {
-      if (pageIdx > 0) doc.addPage();
+      if (pageIdx > 0) {
+        await yieldFrame();
+        doc.addPage();
+      }
       drawPageHeader(pageIdx + 1, totalPages);
     }
     const col = posInPage % cols;
     const row = Math.floor(posInPage / cols);
     const x = startX + col * (cardW + gapX);
     const y = startY + row * (cardH + gapY);
-    drawSingleMemberCard(doc, members[i], settings, x, y, renderedCodes[i].qr, renderedCodes[i].barcode);
+    drawSingleMemberCard(doc, members[i], settings, x, y);
   }
 
   const stamp = new Date().toISOString().slice(0, 10);
@@ -340,7 +428,7 @@ export async function exportMembersListPdf(
 ): Promise<boolean> {
   if (members.length === 0) return false;
 
-  const doc = new jsPDF({ orientation: 'portrait', unit: 'mm', format: 'a4' });
+  const doc = new jsPDF({ orientation: 'portrait', unit: 'mm', format: 'a4', compress: true });
   const pageW = 210;
   const marginX = 14;
   const contentW = pageW - marginX * 2; // 182mm
@@ -365,7 +453,16 @@ export async function exportMembersListPdf(
       const logoSize = 11;
       if (settings.logoDataUrl) {
         try {
-          doc.addImage(settings.logoDataUrl, detectImageFormat(settings.logoDataUrl), marginX, 13, logoSize, logoSize);
+          doc.addImage(
+            settings.logoDataUrl,
+            detectImageFormat(settings.logoDataUrl),
+            marginX,
+            13,
+            logoSize,
+            logoSize,
+            'pustakaloka-logo',
+            'FAST'
+          );
         } catch {
           drawLibraryEmblem(doc, marginX, 13, logoSize, false);
         }
@@ -529,34 +626,14 @@ export async function exportMembersListPdf(
   return saveBinaryBase64File(filename, base64, 'application/pdf');
 }
 
-function renderBookBarcodePng(value: string): string | null {
-  try {
-    const canvas = document.createElement('canvas');
-    JsBarcode(canvas, value, {
-      format: 'CODE128',
-      height: 52,
-      width: 2.2,
-      fontSize: 18,
-      font: 'monospace',
-      displayValue: true,
-      textMargin: 3,
-      margin: 4,
-      lineColor: '#142220',
-      background: '#FFFFFF',
-    });
-    return canvas.toDataURL('image/png');
-  } catch {
-    return null;
-  }
-}
-
 export async function exportBookLabelsPdf(
   books: Array<{ id: string; code: string; title: string; author: string; rackLocation: string }>,
-  settings: LibrarySettings
+  settings: LibrarySettings,
+  onProgress?: (page: number, totalPages: number) => void
 ): Promise<boolean> {
   if (books.length === 0) return false;
 
-  const doc = new jsPDF({ orientation: 'portrait', unit: 'mm', format: 'a4' });
+  const doc = new jsPDF({ orientation: 'portrait', unit: 'mm', format: 'a4', compress: true });
   const pageW = 210;
   const cols = 3;
   const rows = 7;
@@ -596,18 +673,15 @@ export async function exportBookLabelsPdf(
     doc.text(`Halaman ${pageNum} / ${totalPages}`, pageW - 13, 288, { align: 'right' });
   };
 
-  const rendered = await Promise.all(
-    books.map(async (b) => ({
-      qr: await renderQrPng(b.code),
-      barcode: renderBookBarcodePng(b.code),
-    }))
-  );
-
   for (let i = 0; i < books.length; i++) {
     const pageIdx = Math.floor(i / perPage);
     const pos = i % perPage;
     if (pos === 0) {
-      if (pageIdx > 0) doc.addPage();
+      if (pageIdx > 0) {
+        await yieldFrame();
+        doc.addPage();
+      }
+      onProgress?.(pageIdx + 1, totalPages);
       drawHeaderFooter(pageIdx + 1);
     }
 
@@ -625,13 +699,11 @@ export async function exportBookLabelsPdf(
     doc.roundedRect(x, y, labelW, labelH, 1.8, 1.8, 'FD');
     doc.setLineDashPattern([], 0);
 
-    // QR Code on top-right
-    const qrSize = 12.4;
-    const qrX = x + labelW - qrSize - 2.6;
-    const qrY = y + 2.5;
-    if (rendered[i].qr) {
-      doc.addImage(rendered[i].qr!, 'PNG', qrX, qrY, qrSize, qrSize);
-    }
+    // Pure-vector QR Code on top-right
+    const qrSize = 12.6;
+    const qrX = x + labelW - qrSize - 2.4;
+    const qrY = y + 2.3;
+    drawVectorQrCode(doc, book.code, qrX, qrY, qrSize);
 
     // Top-left text metadata
     const maxTextW = qrX - (x + 2.6) - 1.5;
@@ -655,10 +727,12 @@ export async function exportBookLabelsPdf(
     doc.setLineWidth(0.2);
     doc.line(x + 2.4, y + 16.0, x + labelW - 2.4, y + 16.0);
 
-    // Bottom Code128 Barcode with text label
-    if (rendered[i].barcode) {
-      doc.addImage(rendered[i].barcode!, 'PNG', x + 4.5, y + 17.0, labelW - 9.0, 14.5);
-    } else {
+    // Pure-vector Code128 Barcode with crisp monospace text label
+    const drawn = drawVectorBarcode(doc, book.code, x + 3.8, y + 17.2, labelW - 7.6, 14.3, {
+      showValue: true,
+      fontSize: 6.4,
+    });
+    if (!drawn) {
       doc.setFont('courier', 'bold');
       doc.setFontSize(8);
       doc.setTextColor(...INK_RGB);
